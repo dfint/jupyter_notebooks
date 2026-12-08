@@ -1,8 +1,3 @@
-# /// script
-# requires-python = ">=3.14,<3.15"
-# dependencies = ["marimo==0.23.3", "scikit-learn==1.8.0"]
-# ///
-
 import marimo
 
 __generated_with = "0.23.3"

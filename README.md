@@ -2,18 +2,26 @@
 
 Train and run the filter with two marimo notebooks. Each also has a CLI. The repository includes the selected model trained on Windows 53.15, so filtering can start immediately.
 
+## Set up the environment
+
+Run `uv sync --locked` from this repository to install the locked dependencies in the project's `.venv`. Both notebooks use this environment.
+
+To reuse an existing Python 3.14 virtual environment, activate it and run `uv sync --active --locked --inexact`. Then use `python <notebook>.py` for the CLI or `marimo run <notebook>.py` for the browser UI.
+
+Run the test suite with `uv run --locked pytest`.
+
 ## Filter a dump
 
 From this repository:
 
 ```sh
-uv run --script filter_stringdump_mo.py \
+uv run --locked filter_stringdump_mo.py \
   --model stringdump-filter-53.15.json.gz \
   --input /path/to/candidates.txt \
   --output /path/to/filtered.txt
 ```
 
-For the browser UI, run `uv run --python 3.14 --with marimo==0.23.3 --with scikit-learn==1.8.0 marimo run filter_stringdump_mo.py`. Enter local paths to the input and output and submit the form. Relative paths are resolved from the current working directory.
+For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. Enter local paths to the input and output and submit the form. Relative paths are resolved from the current working directory.
 
 The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The companion `filtered.txt.review.csv` contains up to 200 unique candidates closest to the threshold, drawn from both sides when available. Review the CSV and edit the filtered text file as needed. Use fresh output paths for both files on each run.
 
@@ -28,13 +36,13 @@ poetry run extract 'file_name=/path/to/Dwarf Fortress.exe' out_file=/tmp/candida
 Then from the notebooks repository:
 
 ```sh
-uv run --script train_stringdump_filter_mo.py \
+uv run --locked train_stringdump_filter_mo.py \
   --candidates /tmp/candidates-53.15.txt \
   --reference /path/to/stringdumps/stringdump_steam_53_15.txt \
   --model /tmp/stringdump-filter-53.15.json.gz
 ```
 
-To train in the browser, run `uv run --python 3.14 --with marimo==0.23.3 --with scikit-learn==1.8.0 marimo run train_stringdump_filter_mo.py` and provide the same paths. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
+To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and provide the same paths. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
 
 ## Results on Windows 53.15
 
