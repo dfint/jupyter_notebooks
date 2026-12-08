@@ -209,3 +209,18 @@ def filter_dump(model_path: Path, input_path: Path, output_path: Path):
         "review": len(rows),
         "review_path": str(review_path),
     }
+
+
+def run_cli(operation, description, path_arguments):
+    """Parse the notebook's direct script arguments and print its report."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=description)
+    for name in path_arguments:
+        parser.add_argument(f"--{name}", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        report = operation(*(getattr(args, name) for name in path_arguments))
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(json.dumps(report, indent=2, ensure_ascii=False))

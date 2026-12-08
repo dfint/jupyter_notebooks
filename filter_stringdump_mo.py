@@ -62,28 +62,20 @@ def _(Path, filter_dump, mo, request):
     return
 
 
-def main():
-    import argparse
-    import json
-    import sys
-    from pathlib import Path
+@app.cell
+def _(Path, filter_dump, mo):
+    import sys as _sys
 
-    from stringdump_filter import filter_dump
+    from stringdump_filter import run_cli as _run_cli
 
-    if len(sys.argv) == 1:
-        app.run()
-        return
-    parser = argparse.ArgumentParser(description="Filter an executable string dump.")
-    parser.add_argument("--model", required=True, type=Path)
-    parser.add_argument("--input", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    try:
-        report = filter_dump(args.model, args.input, args.output)
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"{error}\n")
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if not mo.running_in_notebook() and Path(_sys.argv[0]).resolve() == Path(__file__).resolve():
+        _run_cli(
+            filter_dump,
+            'Filter an executable string dump.',
+            ('model', 'input', 'output'),
+        )
+    return
 
 
 if __name__ == "__main__":
-    main()
+    app.run()

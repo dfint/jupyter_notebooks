@@ -62,28 +62,20 @@ def _(Path, mo, request, train):
     return
 
 
-def main():
-    import argparse
-    import json
-    import sys
-    from pathlib import Path
+@app.cell
+def _(Path, mo, train):
+    import sys as _sys
 
-    from stringdump_filter import train
+    from stringdump_filter import run_cli as _run_cli
 
-    if len(sys.argv) == 1:
-        app.run()
-        return
-    parser = argparse.ArgumentParser(description="Train and save a string dump filter.")
-    parser.add_argument("--candidates", required=True, type=Path)
-    parser.add_argument("--reference", required=True, type=Path)
-    parser.add_argument("--model", required=True, type=Path)
-    args = parser.parse_args()
-    try:
-        report = train(args.candidates, args.reference, args.model)
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"{error}\n")
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if not mo.running_in_notebook() and Path(_sys.argv[0]).resolve() == Path(__file__).resolve():
+        _run_cli(
+            train,
+            'Train and save a string dump filter.',
+            ('candidates', 'reference', 'model'),
+        )
+    return
 
 
 if __name__ == "__main__":
-    main()
+    app.run()
