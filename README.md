@@ -53,7 +53,7 @@ uv run --locked fine_tune_stringdump_filter.py \
   --output /tmp/stringdump-filter-fine-tuned.json.gz
 ```
 
-The correction uses the original trigram score and the strongest trigram's share of the total weight. Manual labels replace any original label for the same string and receive 20% of the fitting weight in each class they represent. The script removes those strings from calibration and testing, selects a threshold with at least 99% reference recall on calibration, and prints metrics for both models. A separate held-out result is meaningful when using the original candidate dump.
+The correction uses the original trigram score and the strongest trigram's contribution to that score. Its share is multiplied by the score so weak matches cannot receive a large penalty merely because they are concentrated in one trigram. Manual labels replace any original label for the same string and receive 20% of the fitting weight in each class they represent. The script removes those strings from calibration and testing, selects a threshold with at least 99% reference recall on calibration, and prints metrics for both models. A separate held-out result is meaningful when using the original candidate dump.
 
 Pass `--model /tmp/stringdump-filter-fine-tuned.json.gz` to the filtering CLI to try the result. The script saves to a new path and rejects existing output files.
 

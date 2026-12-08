@@ -10,6 +10,7 @@ from stringdump_filter import (
     load_model,
     prepare_filter,
     save_model,
+    score,
     split_labeled_lines,
     trigrams,
 )
@@ -42,6 +43,7 @@ def test_fine_tuned_model_can_filter_and_manual_examples_stay_out_of_evaluation(
     assert report["held_out"]["reference_lines"] == int(test_labels.sum()) - 1
     assert base["method"] == "trigrams"
     assert model["method"] == TRIGRAM_LOGISTIC_METHOD
+    assert model["weight_concentration_by_score"] is True
     assert model["reference"] == reference
     assert model["weights"] == base["weights"]
 
@@ -49,3 +51,20 @@ def test_fine_tuned_model_can_filter_and_manual_examples_stay_out_of_evaluation(
     save_model(encode_model(model), output)
     assert load_model(output) == model
     assert prepare_filter(output, candidate_path).lines == candidates
+
+
+def test_weighted_concentration_has_no_discontinuity_at_zero_evidence():
+    model = {
+        "method": TRIGRAM_LOGISTIC_METHOD,
+        "weights": {"616263": 0.01},
+        "coefficients": [2.0, -1.0],
+        "intercept": 0.0,
+    }
+    lines = ["abc", "&4u"]
+    original = score(lines, model)
+    assert original[0] < original[1]
+
+    model["weight_concentration_by_score"] = True
+    corrected = score(lines, model)
+    assert corrected[0] > corrected[1]
+    assert corrected[1] == original[1] == 0

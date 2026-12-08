@@ -70,7 +70,7 @@ def fine_tune(base_model: dict, candidates_path: Path, manual: dict[str, bool]):
     combined_labels = np.concatenate((train_labels, manual_labels))
     manual_mask = np.arange(len(combined_labels)) >= len(train)
     sample_weights = training_weights(combined_labels, manual_mask)
-    features = trigram_features(train + manual_lines, base_model["weights"])
+    features = trigram_features(train + manual_lines, base_model["weights"], weight_concentration_by_score=True)
     scaler = StandardScaler().fit(features, sample_weight=sample_weights)
     classifier = LogisticRegression(max_iter=1000, random_state=SEED)
     classifier.fit(scaler.transform(features), combined_labels, sample_weight=sample_weights)
@@ -78,6 +78,7 @@ def fine_tune(base_model: dict, candidates_path: Path, manual: dict[str, bool]):
     model = {
         **base_model,
         "method": TRIGRAM_LOGISTIC_METHOD,
+        "weight_concentration_by_score": True,
         "coefficients": coefficients.tolist(),
         "intercept": float(classifier.intercept_[0] - scaler.mean_ @ coefficients),
     }
@@ -103,7 +104,7 @@ def fine_tune(base_model: dict, candidates_path: Path, manual: dict[str, bool]):
         "held_out": compare(test, test_labels),
         "coefficients": {
             "trigram_score": model["coefficients"][0],
-            "strongest_trigram_share": model["coefficients"][1],
+            "strongest_trigram_contribution": model["coefficients"][1],
         },
         "threshold": model["threshold"],
     }

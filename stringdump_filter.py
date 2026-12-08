@@ -37,8 +37,8 @@ def trigrams(line: str) -> Iterator[str]:
         yield padded[index : index + 3].hex()
 
 
-def trigram_features(lines, weights):
-    """Return the trigram score and the strongest trigram's share of its total weight."""
+def trigram_features(lines, weights, *, weight_concentration_by_score=False):
+    """Return the trigram score and its strongest contribution or its share."""
     features = []
     for line in lines:
         contributions = [weights.get(trigram, 0) for trigram in trigrams(line)]
@@ -49,7 +49,10 @@ def trigram_features(lines, weights):
             features.append((score, concentration))
         else:
             features.append((0.0, 0.0))
-    return np.asarray(features).reshape(-1, 2)
+    result = np.asarray(features).reshape(-1, 2)
+    if weight_concentration_by_score:
+        result[:, 1] *= result[:, 0]
+    return result
 
 
 def trigram_scores(lines, weights):
@@ -67,7 +70,11 @@ def score(lines, model):
     if model["method"] == "trigrams":
         return trigram_scores(lines, model["weights"])
     if model["method"] == TRIGRAM_LOGISTIC_METHOD:
-        return trigram_features(lines, model["weights"]) @ model["coefficients"] + model["intercept"]
+        features = trigram_features(
+            lines, model["weights"],
+            weight_concentration_by_score=model.get("weight_concentration_by_score", False),
+        )
+        return features @ model["coefficients"] + model["intercept"]
     if not lines:
         return np.empty(0)
     features = vectorizer(model["vocabulary"]).transform(lines)
