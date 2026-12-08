@@ -6,6 +6,7 @@ import json
 import math
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -238,24 +239,37 @@ def finalize_filter(prepared: PreparedFilter, overrides: dict[str, bool] | None 
     return kept, rows, report
 
 
-def save_filtered(kept, rows, output_path: Path, review_path: Path):
-    if output_path == review_path:
-        raise ValueError("Use different filenames for the dump and review CSV.")
+def save_filtered(
+    kept, rows, output_path: Path, review_path: Path, *, manual_overrides: dict[str, bool] | None = None,
+) -> tuple[Path, ...]:
+    dumps = {output_path: kept}
+    if manual_overrides is not None:
+        for keep, suffix in ((True, "keep"), (False, "remove")):
+            exception_path = output_path.with_name(f"{output_path.name}.{suffix}.txt")
+            dumps[exception_path] = sorted(line for line, decision in manual_overrides.items() if decision == keep)
+
+    if review_path in dumps:
+        raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
 
     created = []
     try:
-        with output_path.open("x", encoding="utf-8", newline="") as output:
-            created.append(output_path)
-            with review_path.open("x", encoding="utf-8", newline="") as review:
-                created.append(review_path)
-                output.writelines(f"{line}\n" for line in kept)
-                writer = csv.writer(review)
-                writer.writerow(("text", "score", "decision"))
-                writer.writerows(rows)
-    except OSError:
+        with ExitStack() as stack:
+            files = {}
+            for path in (*dumps, review_path):
+                files[path] = stack.enter_context(path.open("x", encoding="utf-8", newline=""))
+                created.append(path)
+
+            for path, lines in dumps.items():
+                files[path].writelines(f"{line}\n" for line in lines)
+            writer = csv.writer(files[review_path])
+            writer.writerow(("text", "score", "decision"))
+            writer.writerows(rows)
+    except (OSError, ValueError):
         for path in created:
             path.unlink()
         raise
+
+    return tuple(created)
 
 
 def filter_dump(model_path: Path, input_path: Path, output_path: Path):

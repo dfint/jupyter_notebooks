@@ -41,15 +41,16 @@ def _(get_final, mo, set_feedback):
         _final = get_final()
         if value is None or _final is None:
             return
-        _kept, _rows, _ = _final
+        _kept, _rows, _, _manual = _final
         try:
             _output = _output_file(value["dump"])
             _review = _output_file(value["review"])
-            _save_filtered(_kept, _rows, _output, _review)
+            _saved = _save_filtered(_kept, _rows, _output, _review, manual_overrides=_manual)
         except (OSError, ValueError) as error:
             set_feedback((str(error), "danger"))
         else:
-            set_feedback((f"Saved {_output.name} and {_review.name}.", "success"))
+            _names = ", ".join(path.name for path in _saved)
+            set_feedback((f"Saved {_names}.", "success"))
 
     input_file = mo.ui.file(label="Input dump")
     output_name = mo.ui.text(value="filtered.txt", label="Filtered dump filename", full_width=True)
@@ -219,7 +220,7 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_feedback, set_final):
         _manual = get_overrides()
         _overrides = {line: _manual.get(line, index < _cut) for index, (line, _, _) in enumerate(ranked)}
         _result = _finalize_filter(prepared, _overrides)
-        set_final(_result)
+        set_final((*_result, _manual))
         _, _, _report = _result
         _summary = f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove"
         if not ranked:
@@ -232,7 +233,11 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_feedback, set_final):
 def _(get_feedback, get_final, mo, save_form):
     if get_final() is not None:
         _feedback = get_feedback()
-        _panel = [mo.md("## Save filtered files"), save_form]
+        _panel = [
+            mo.md("## Save filtered files"),
+            mo.md("Manual exceptions are saved beside the dump as `.keep.txt` and `.remove.txt` files."),
+            save_form,
+        ]
         if _feedback is not None:
             _panel.append(mo.callout(_feedback[0], kind=_feedback[1]))
         mo.output.replace(mo.vstack(_panel))

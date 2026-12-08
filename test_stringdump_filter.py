@@ -5,7 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from stringdump_filter import MODEL_VERSION, PreparedFilter, filter_dump, finalize_filter, review_rows, train
+from stringdump_filter import (
+    MODEL_VERSION,
+    PreparedFilter,
+    filter_dump,
+    finalize_filter,
+    review_rows,
+    save_filtered,
+    train,
+)
 
 
 def test_review_balances_classes_and_fills_unused_slots():
@@ -82,3 +90,24 @@ def test_finalize_filter_applies_review_decisions_to_all_occurrences():
     default_kept, default_rows, _ = finalize_filter(prepared)
     assert default_kept == ["known", "keep by default"]
     assert default_rows == prepared.review
+
+
+def test_save_filtered_exports_only_manual_exceptions_and_preserves_whitespace(tmp_path: Path):
+    output = tmp_path / "filtered.txt"
+    review = tmp_path / "review.csv"
+    keep_file = tmp_path / "filtered.txt.keep.txt"
+    remove_file = tmp_path / "filtered.txt.remove.txt"
+    rows = [("slider only", 0.3, "keep"), (" keep ", 0.1, "keep"), ("remove ", 0.4, "reject")]
+    overrides = {" keep ": True, "remove ": False}
+
+    remove_file.write_bytes(b"existing exceptions")
+    with pytest.raises(FileExistsError):
+        save_filtered(["slider only", " keep "], rows, output, review, manual_overrides=overrides)
+    assert remove_file.read_bytes() == b"existing exceptions"
+    assert not any(path.exists() for path in (output, review, keep_file))
+
+    remove_file.unlink()
+    paths = save_filtered(["slider only", " keep "], rows, output, review, manual_overrides=overrides)
+    assert set(paths) == {output, review, keep_file, remove_file}
+    assert keep_file.read_bytes() == b" keep \n"
+    assert remove_file.read_bytes() == b"remove \n"
