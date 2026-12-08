@@ -357,12 +357,14 @@ def save_filtered(
     if review_path is not None:
         paths.append(review_path)
 
-    protected = ()
+    if review_path is not None and output_path.resolve() == review_path.resolve():
+        raise ValueError("Choose a separate filename for the review CSV.")
+
     if manual_overrides is not None:
-        protected = _exception_paths(output_path.parent)
-    distinct_paths = {path.absolute() for path in (*paths, *protected)}
-    if len(distinct_paths) != len(paths) + len(protected):
-        raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
+        protected = _exception_paths(output_path.parent.resolve())
+        for path in paths:
+            if path.parent.resolve() / path.name in protected:
+                raise ValueError(f"{path.name} stores manual exceptions. Choose a different output filename.")
 
     created = []
     try:

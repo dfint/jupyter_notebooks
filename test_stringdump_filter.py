@@ -1,6 +1,7 @@
 import csv
 import gzip
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -212,3 +213,22 @@ def test_save_filtered_dump_without_review_csv(tmp_path: Path):
     assert keep.read_bytes() == b"kept\n"
     assert remove.read_bytes() == b"removed\n"
     assert review.read_bytes() == b"existing CSV"
+
+
+@pytest.mark.parametrize("filename", ["exceptions.keep.txt", "exceptions.remove.txt"])
+def test_notebook_save_reports_reserved_exception_filename(tmp_path: Path, filename: str):
+    output = tmp_path / filename
+    output.write_text("existing exception\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=rf"^{re.escape(filename)} stores manual exceptions[.]"):
+        save_filtered([], (), output, manual_overrides={})
+
+    assert output.read_text(encoding="utf-8") == "existing exception\n"
+
+
+def test_save_reports_collision_with_review_csv(tmp_path: Path):
+    output = tmp_path / "filtered.txt"
+    with pytest.raises(ValueError, match="^Choose a separate filename for the review CSV[.]$"):
+        save_filtered([], (), output, output)
+
+    assert not output.exists()

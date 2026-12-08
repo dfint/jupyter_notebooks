@@ -115,7 +115,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, default=Path(__file__).with_name(DEFAULT_MODEL_FILENAME))
     parser.add_argument("--candidates", type=Path, required=True, help="Original candidate dump for the base model")
-    parser.add_argument("--exceptions-dir", type=Path, default=Path.cwd(), help="Directory of saved exception files")
+    parser.add_argument(
+        "--exceptions-dir", type=Path, default=Path.cwd(),
+        help="Directory containing exceptions.keep.txt and exceptions.remove.txt",
+    )
     parser.add_argument("--output", type=Path, required=True, help="New model path")
     args = parser.parse_args()
 
