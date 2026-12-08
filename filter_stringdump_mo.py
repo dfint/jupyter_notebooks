@@ -116,90 +116,94 @@ def _(get_prepared, mo):
 @app.cell
 def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
     from collections import Counter as _Counter
-    from html import escape as _escape
 
-    def _change(line, decision):
-        def update(current):
-            updated = current.copy()
-            if decision is None:
-                updated.pop(line, None)
-            else:
-                updated[line] = decision
-            return updated
-
-        set_overrides(update)
-
-    def _table(title, content):
-        return (
-            f'<table aria-label="{title}" style="width:100%;border-collapse:collapse">'
-            '<thead><tr><th scope="col">Rank</th><th scope="col">String</th>'
-            '<th scope="col">Score</th><th scope="col">Occurrences</th>'
-            '<th scope="col">Decision</th><th scope="col">Action</th></tr></thead>'
-            f'<tbody>{content}</tbody></table>'
-        )
-
-    def _row(rank, line, score, decision, action):
-        # The escaped string goes through marimo's batch template before rendering.
-        _line = _escape(repr(line)).replace("{", "&#123;").replace("}", "&#125;")
-        return (
-            f'<tr><td>{rank}</td>'
-            f'<td><code style="overflow-wrap:anywhere;white-space:pre-wrap">{_line}</code></td>'
-            f'<td>{score:.6g}</td><td>{_occurrences[line]}</td><td>{decision}</td>'
-            f'<td>{{{action}}}</td></tr>'
-        )
-
-    review_controls = None
     if boundary is not None:
         _cut = boundary.value
         _radius = 4
         _occurrences = _Counter(prepared.lines)
         _overrides = get_overrides()
         _ranked = list(enumerate(ranked, 1))
-        _widgets = {}
-        _options = {"Use slider": None, "Always keep": True, "Always remove": False}
-        _labels = {value: label for label, value in _options.items()}
 
-        def _window_rows(entries, default, empty):
-            _rows = []
-            for _rank, (_line, _score, _) in entries:
-                _key = f"decision_{_rank}"
-                _manual = _overrides.get(_line)
-                _widgets[_key] = mo.ui.dropdown(
-                    _options,
-                    value=_labels[_manual],
-                    label=f"Decision for row {_rank}",
-                    on_change=lambda value, line=_line: _change(line, value),
-                )
-                _decision = "Keep" if _overrides.get(_line, default) else "Remove"
-                _rows.append(_row(_rank, _line, _score, _decision, _key))
-            return "".join(_rows) or f'<tr><td colspan="6">{empty}</td></tr>'
+        def _change(table, decision):
+            _selected = {ranked[row["Rank"] - 1][0] for row in table.value}
+            if not _selected:
+                return
 
-        def _exception_table(title, value):
-            _rows = []
-            for _rank, (_line, _score, _) in _ranked:
-                if _overrides.get(_line) is value:
-                    _key = f"undo_{_rank}"
-                    _widgets[_key] = mo.ui.button(
-                        on_click=lambda _, line=_line: _change(line, None),
-                        label="Undo",
-                        tooltip=f"Return row {_rank} to the slider decision",
-                    )
-                    _rows.append(_row(_rank, _line, _score, "Keep" if value else "Remove", _key))
-            _content = "".join(_rows) or '<tr><td colspan="6">No exceptions</td></tr>'
-            return f"<h3>{title}</h3>" + _table(title, _content)
+            def update(current):
+                updated = {line: value for line, value in current.items() if line not in _selected}
+                if decision is not None:
+                    updated.update(dict.fromkeys(_selected, decision))
+                return updated
 
-        _above = _window_rows(_ranked[max(0, _cut - _radius):_cut], True, "No rows above the boundary")
-        _below = _window_rows(_ranked[_cut:_cut + _radius], False, "No rows below the boundary")
-        _divider = (
-            '<tr><th colspan="6" style="border-block:1px solid currentColor;padding:0.25rem">'
-            'Slider boundary</th></tr>'
+            set_overrides(update)
+
+        def _row(rank, line, score):
+            return {
+                "Rank": rank,
+                "String": repr(line),
+                "Score": round(score, 6),
+                "Occurrences": _occurrences[line],
+            }
+
+        def _table(rows):
+            return mo.ui.table(
+                rows,
+                selection="multi",
+                wrapped_columns=["String"],
+                show_download=False,
+                show_data_types=False,
+            )
+
+        _window = []
+        for _rank, (_line, _score, _) in _ranked[max(0, _cut - _radius):_cut + _radius]:
+            _slider = _rank <= _cut
+            _window.append({
+                **_row(_rank, _line, _score),
+                "Slider": "Keep" if _slider else "Remove",
+                "Decision": "Keep" if _overrides.get(_line, _slider) else "Remove",
+            })
+
+        review_table = _table(_window)
+        keep_selected = mo.ui.button(
+            label="Always keep selected",
+            on_click=lambda _: _change(review_table, True),
         )
-        review_controls = mo.Html(
-            _table("Rows around the slider boundary", _above + _divider + _below)
-            + _exception_table("Always keep", True)
-            + _exception_table("Always remove", False)
-        ).batch(**_widgets)
-        mo.output.replace(review_controls)
+        remove_selected = mo.ui.button(
+            label="Always remove selected",
+            on_click=lambda _: _change(review_table, False),
+        )
+        reset_selected = mo.ui.button(
+            label="Use slider for selected",
+            on_click=lambda _: _change(review_table, None),
+        )
+
+        def _exception_controls(decision):
+            _rows = [
+                _row(rank, line, score)
+                for rank, (line, score, _) in _ranked
+                if _overrides.get(line) is decision
+            ]
+            _empty = {column: [] for column in ("Rank", "String", "Score", "Occurrences")}
+            table = _table(_rows or _empty)
+            undo = mo.ui.button(
+                label="Undo selected",
+                disabled=not _rows,
+                on_click=lambda _: _change(table, None),
+            )
+            return table, undo
+
+        keep_table, undo_keep = _exception_controls(True)
+        remove_table, undo_remove = _exception_controls(False)
+        mo.output.replace(mo.vstack([
+            review_table,
+            mo.hstack([keep_selected, remove_selected, reset_selected], justify="start", wrap=True),
+            mo.md("### Always keep"),
+            keep_table,
+            undo_keep,
+            mo.md("### Always remove"),
+            remove_table,
+            undo_remove,
+        ]))
     return
 
 
