@@ -17,45 +17,52 @@ def _():
 
 @app.cell
 def _(mo):
-    mo.md("""
-    # Filter a string dump
-    """)
-    return
-
-
-@app.cell
-def _(mo):
     model_picker = mo.ui.file_browser(multiple=False, label="Model")
-    model_picker
     return (model_picker,)
 
 
 @app.cell
 def _(mo):
     input_picker = mo.ui.file_browser(multiple=False, label="Input dump")
-    input_picker
     return (input_picker,)
 
 
 @app.cell
 def _(mo):
     output_folder_picker = mo.ui.file_browser(selection_mode="directory", multiple=False, label="Output folder")
-    output_folder_picker
     return (output_folder_picker,)
 
 
 @app.cell
 def _(mo):
     output_name = mo.ui.text(value="filtered.txt", label="Output filename")
-    output_name
     return (output_name,)
 
 
 @app.cell
 def _(mo):
     submit = mo.ui.run_button(label="Filter and write files", kind="success")
-    submit
     return (submit,)
+
+
+@app.cell
+def _(
+    input_picker,
+    mo,
+    model_picker,
+    output_folder_picker,
+    output_name,
+    submit,
+):
+    mo.vstack([
+        mo.md("# Filter a string dump"),
+        model_picker,
+        input_picker,
+        output_folder_picker,
+        output_name,
+        submit,
+    ])
+    return
 
 
 @app.cell
