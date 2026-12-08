@@ -19,6 +19,7 @@ SEED = 42
 MIN_RECALL = 0.99
 REVIEW_LIMIT = 200
 MODEL_VERSION = 1
+DEFAULT_MODEL_FILENAME = "stringdump-filter-53.15.json.gz"
 
 
 def read_lines(path: Path) -> list[str]:
@@ -73,7 +74,7 @@ def calibrate(labels, scores):
     return threshold, metrics(labels, scores, threshold)
 
 
-def train(candidates_path: Path, reference_path: Path, model_path: Path):
+def prepare_training(candidates_path: Path, reference_path: Path):
     candidates = set(read_lines(candidates_path))
     reference = set(read_lines(reference_path))
     lines = sorted(candidates)
@@ -153,8 +154,24 @@ def train(candidates_path: Path, reference_path: Path, model_path: Path):
 
     artifact = {"version": MODEL_VERSION, "reference": sorted(reference), **best}
     compressed = gzip.compress(json.dumps(artifact, sort_keys=True).encode(), mtime=0)
-    with model_path.open("xb") as stream:
-        stream.write(compressed)
+    return compressed, report
+
+
+def save_model(compressed: bytes, model_path: Path, *, replace: bool = False):
+    if not replace:
+        with model_path.open("xb") as stream:
+            stream.write(compressed)
+        return
+
+    with TemporaryDirectory(dir=model_path.parent) as folder:
+        temporary_model = Path(folder) / "model"
+        temporary_model.write_bytes(compressed)
+        temporary_model.replace(model_path)
+
+
+def train(candidates_path: Path, reference_path: Path, model_path: Path):
+    model, report = prepare_training(candidates_path, reference_path)
+    save_model(model, model_path)
     return report
 
 
@@ -174,8 +191,7 @@ def review_rows(scored, threshold):
     return sorted(rows, key=lambda row: (abs(row[1] - threshold), row[0]))
 
 
-def filter_dump(model_path: Path, input_path: Path, output_path: Path):
-    review_path = output_path.with_name(f"{output_path.name}.review.csv")
+def prepare_filter(model_path: Path, input_path: Path):
     with gzip.open(model_path, "rt", encoding="utf-8") as stream:
         model = json.load(stream)
     if model["version"] != MODEL_VERSION:
@@ -187,6 +203,18 @@ def filter_dump(model_path: Path, input_path: Path, output_path: Path):
     threshold = model["threshold"]
     kept = [line for line in lines if line in reference or scored[line] >= threshold]
     rows = review_rows(scored, threshold)
+    report = {
+        "input": len(lines),
+        "kept": len(kept),
+        "rejected": len(lines) - len(kept),
+        "review": len(rows),
+    }
+    return kept, rows, report
+
+
+def save_filtered(kept, rows, output_path: Path, review_path: Path):
+    if output_path == review_path:
+        raise ValueError("Use different filenames for the dump and review CSV.")
 
     created = []
     try:
@@ -203,22 +231,22 @@ def filter_dump(model_path: Path, input_path: Path, output_path: Path):
             path.unlink()
         raise
 
-    return {
-        "input": len(lines),
-        "kept": len(kept),
-        "rejected": len(lines) - len(kept),
-        "review": len(rows),
-        "review_path": str(review_path),
-    }
+
+def filter_dump(model_path: Path, input_path: Path, output_path: Path):
+    kept, rows, report = prepare_filter(model_path, input_path)
+    review_path = output_path.with_name(f"{output_path.name}.review.csv")
+    save_filtered(kept, rows, output_path, review_path)
+    return {**report, "review_path": str(review_path)}
 
 
-def run_cli(operation, description, path_arguments):
+def run_cli(operation, description, path_arguments, *, defaults=None):
     """Parse the notebook's direct script arguments and print its report."""
     import argparse
 
     parser = argparse.ArgumentParser(description=description)
+    defaults = defaults or {}
     for name in path_arguments:
-        parser.add_argument(f"--{name}", required=True, type=Path)
+        parser.add_argument(f"--{name}", required=name not in defaults, type=Path, default=defaults.get(name))
     args = parser.parse_args()
     try:
         report = operation(*(getattr(args, name) for name in path_arguments))
@@ -227,13 +255,15 @@ def run_cli(operation, description, path_arguments):
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
-
-def run_with_uploads(operation, uploads, filename: str):
-    """Run a path-based operation on the files uploaded in a notebook."""
+def output_file(filename: str) -> Path:
     name = Path(filename)
     if not filename.strip() or name.name in ("", "..") or name.name != filename:
         raise ValueError("Enter a filename for the current folder.")
+    return Path.cwd() / name
 
+
+def run_with_uploads(operation, uploads, *first_args):
+    """Run an operation with the uploaded files as its trailing path arguments."""
     with TemporaryDirectory() as folder:
         paths = []
         for index, (files, label) in enumerate(uploads):
@@ -242,4 +272,4 @@ def run_with_uploads(operation, uploads, filename: str):
             path = Path(folder) / str(index)
             path.write_bytes(files[0].contents)
             paths.append(path)
-        return operation(*paths, Path.cwd() / name)
+        return operation(*first_args, *paths)

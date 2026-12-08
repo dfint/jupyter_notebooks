@@ -16,12 +16,11 @@ From this repository:
 
 ```sh
 uv run --locked filter_stringdump_mo.py \
-  --model stringdump-filter-53.15.json.gz \
   --input /path/to/candidates.txt \
   --output /path/to/filtered.txt
 ```
 
-For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. Upload the model and input dump using the file buttons. Enter a new output filename and submit the form.
+For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. The notebook loads `stringdump-filter-53.15.json.gz` from the notebook directory. Upload the dump and click **Filter dump** to see the report. Enter filenames for the filtered dump and review CSV in the second form, then click **Save files**. The CLI uses the same default model and accepts `--model` to override it.
 
 The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The companion `filtered.txt.review.csv` contains up to 200 unique candidates closest to the threshold, drawn from both sides when available. Review the CSV and edit the filtered text file as needed. Use fresh output paths for both files on each run.
 
@@ -42,7 +41,7 @@ uv run --locked train_stringdump_filter_mo.py \
   --model /tmp/stringdump-filter-53.15.json.gz
 ```
 
-To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and upload the candidate dump and reference dump using the file buttons. Enter a new model filename and submit the form. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
+To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and upload the candidate and reference dumps. Click **Train model** to see the report. In the second form, enter a model filename and click **Save model**. From the notebook directory, use the default filename and enable **Replace an existing model** to make the new model available to the filter. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
 
 ## Results on Windows 53.15
 
