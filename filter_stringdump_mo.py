@@ -20,12 +20,15 @@ def _(mo):
     get_prepared, set_prepared = mo.state(None)
     get_final, set_final = mo.state(None)
     get_feedback, set_feedback = mo.state(None)
+    get_overrides, set_overrides = mo.state({}, allow_self_loops=True)
     return (
         get_feedback,
         get_final,
+        get_overrides,
         get_prepared,
         set_feedback,
         set_final,
+        set_overrides,
         set_prepared,
     )
 
@@ -67,7 +70,7 @@ def _(mo, process_form):
 
 
 @app.cell
-def _(Path, mo, process_form, set_feedback, set_final, set_prepared):
+def _(Path, mo, process_form, set_feedback, set_final, set_overrides, set_prepared):
     from stringdump_filter import (
         DEFAULT_MODEL_FILENAME as _model_name,
         prepare_filter as _prepare_filter,
@@ -77,6 +80,7 @@ def _(Path, mo, process_form, set_feedback, set_final, set_prepared):
     if process_form.value is not None:
         set_feedback(None)
         set_final(None)
+        set_overrides({})
         set_prepared(None)
         try:
             _model = Path(__file__).resolve().with_name(_model_name)
@@ -92,11 +96,10 @@ def _(Path, mo, process_form, set_feedback, set_final, set_prepared):
 def _(get_prepared, mo):
     prepared = get_prepared()
     ranked = []
-    boundary = force_keep = force_remove = None
+    boundary = None
 
     if prepared is not None and prepared.review:
         ranked = sorted(prepared.review, key=lambda row: (-row[1], row[0]))
-        _options = {f"{index}. {line!r}": line for index, (line, _, _) in enumerate(ranked, 1)}
         boundary = mo.ui.slider(
             0,
             len(ranked),
@@ -106,110 +109,118 @@ def _(get_prepared, mo):
             show_value=True,
             full_width=True,
         )
-        force_keep = mo.ui.multiselect(_options, label="Always keep", full_width=True)
-        force_remove = mo.ui.multiselect(_options, label="Always remove", full_width=True)
         mo.output.replace(mo.vstack([mo.md("## Review borderline strings"), boundary]))
-    return boundary, force_keep, force_remove, prepared, ranked
+    return boundary, prepared, ranked
 
 
 @app.cell
-def _(boundary, force_keep, force_remove, mo, ranked):
+def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
+    from collections import Counter as _Counter
     from html import escape as _escape
 
+    def _change(line, decision):
+        def update(current):
+            updated = current.copy()
+            if decision is None:
+                updated.pop(line, None)
+            else:
+                updated[line] = decision
+            return updated
+
+        set_overrides(update)
+
+    def _table(title, content):
+        return (
+            f'<table aria-label="{title}" style="width:100%;border-collapse:collapse">'
+            '<thead><tr><th scope="col">Rank</th><th scope="col">String</th>'
+            '<th scope="col">Score</th><th scope="col">Occurrences</th>'
+            '<th scope="col">Decision</th><th scope="col">Action</th></tr></thead>'
+            f'<tbody>{content}</tbody></table>'
+        )
+
+    def _row(rank, line, score, decision, action):
+        # The escaped string goes through marimo's batch template before rendering.
+        _line = _escape(repr(line)).replace("{", "&#123;").replace("}", "&#125;")
+        return (
+            f'<tr><td>{rank}</td>'
+            f'<td><code style="overflow-wrap:anywhere;white-space:pre-wrap">{_line}</code></td>'
+            f'<td>{score:.6g}</td><td>{_occurrences[line]}</td><td>{decision}</td>'
+            f'<td>{{{action}}}</td></tr>'
+        )
+
+    review_controls = None
     if boundary is not None:
         _cut = boundary.value
         _radius = 4
-        _kept = set(force_keep.value)
-        _removed = set(force_remove.value)
-        _manual = dict.fromkeys(_kept, "Keep (manual)") | dict.fromkeys(_removed, "Remove (manual)")
-        _manual.update(dict.fromkeys(_kept & _removed, "Conflicting choices"))
+        _occurrences = _Counter(prepared.lines)
+        _overrides = get_overrides()
+        _ranked = list(enumerate(ranked, 1))
+        _widgets = {}
+        _options = {"Use slider": None, "Always keep": True, "Always remove": False}
+        _labels = {value: label for label, value in _options.items()}
 
-        def _rows(start, stop, default_decision, empty_message):
-            _items = []
-            for _rank, (_line, _score, _) in enumerate(ranked[start:stop], start + 1):
-                _decision = _manual.get(_line, default_decision)
-                _items.append(
-                    f'<tr><td>{_rank}</td>'
-                    f'<td><code style="overflow-wrap:anywhere;white-space:pre-wrap">{_escape(repr(_line))}</code></td>'
-                    f'<td>{_score:.6g}</td><td>{_decision}</td></tr>'
+        def _window_rows(entries, default, empty):
+            _rows = []
+            for _rank, (_line, _score, _) in entries:
+                _key = f"decision_{_rank}"
+                _manual = _overrides.get(_line)
+                _widgets[_key] = mo.ui.dropdown(
+                    _options,
+                    value=_labels[_manual],
+                    label=f"Decision for row {_rank}",
+                    on_change=lambda value, line=_line: _change(line, value),
                 )
-            return "".join(_items) or f'<tr><td colspan="4">{empty_message}</td></tr>'
+                _decision = "Keep" if _overrides.get(_line, default) else "Remove"
+                _rows.append(_row(_rank, _line, _score, _decision, _key))
+            return "".join(_rows) or f'<tr><td colspan="6">{empty}</td></tr>'
 
-        _above = _rows(max(0, _cut - _radius), _cut, "Keep", "No rows above the boundary")
-        _below = _rows(_cut, _cut + _radius, "Remove", "No rows below the boundary")
-        mo.output.replace(mo.Html(
-            '<table aria-label="Rows around the slider boundary" style="width:100%;border-collapse:collapse">'
-            '<thead><tr><th scope="col">Rank</th><th scope="col">String</th>'
-            '<th scope="col">Score</th><th scope="col">Decision</th></tr></thead>'
-            f'<tbody>{_above}'
-            '<tr><th colspan="4" style="border-block:1px solid currentColor;padding:0.25rem">'
+        def _exception_table(title, value):
+            _rows = []
+            for _rank, (_line, _score, _) in _ranked:
+                if _overrides.get(_line) is value:
+                    _key = f"undo_{_rank}"
+                    _widgets[_key] = mo.ui.button(
+                        on_click=lambda _, line=_line: _change(line, None),
+                        label="Undo",
+                        tooltip=f"Return row {_rank} to the slider decision",
+                    )
+                    _rows.append(_row(_rank, _line, _score, "Keep" if value else "Remove", _key))
+            _content = "".join(_rows) or '<tr><td colspan="6">No exceptions</td></tr>'
+            return f"<h3>{title}</h3>" + _table(title, _content)
+
+        _above = _window_rows(_ranked[max(0, _cut - _radius):_cut], True, "No rows above the boundary")
+        _below = _window_rows(_ranked[_cut:_cut + _radius], False, "No rows below the boundary")
+        _divider = (
+            '<tr><th colspan="6" style="border-block:1px solid currentColor;padding:0.25rem">'
             'Slider boundary</th></tr>'
-            f'{_below}</tbody></table>'
-        ))
+        )
+        review_controls = mo.Html(
+            _table("Rows around the slider boundary", _above + _divider + _below)
+            + _exception_table("Always keep", True)
+            + _exception_table("Always remove", False)
+        ).batch(**_widgets)
+        mo.output.replace(review_controls)
     return
 
 
 @app.cell
-def _(force_keep, force_remove, mo):
-    if force_keep is not None:
-        mo.output.replace(mo.vstack([force_keep, force_remove]))
-    return
-
-@app.cell
-def _(
-    boundary,
-    force_keep,
-    force_remove,
-    mo,
-    prepared,
-    ranked,
-    set_feedback,
-    set_final,
-):
-    from collections import Counter as _Counter
-
+def _(boundary, get_overrides, mo, prepared, ranked, set_feedback, set_final):
     from stringdump_filter import finalize_filter as _finalize_filter
 
-    review_table = None
     set_feedback(None)
     if prepared is None:
         set_final(None)
     else:
-        _manual_keep = set(force_keep.value) if force_keep is not None else set()
-        _manual_remove = set(force_remove.value) if force_remove is not None else set()
-        if _manual_keep & _manual_remove:
-            set_final(None)
-            mo.output.replace(mo.callout("Remove each conflicting string from one of the two override lists.", kind="danger"))
-        else:
-            _cut = boundary.value if boundary is not None else 0
-            _overrides = {
-                line: line in _manual_keep or (index < _cut and line not in _manual_remove)
-                for index, (line, _, _) in enumerate(ranked)
-            }
-            _result = _finalize_filter(prepared, _overrides)
-            set_final(_result)
-            _, _final_rows, _report = _result
-            _output = [mo.md(f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove")]
-            if ranked:
-                _occurrences = _Counter(prepared.lines)
-                _decisions = {line: decision for line, _, decision in _final_rows}
-                _manual = _manual_keep | _manual_remove
-                _table_order = sorted(enumerate(ranked, 1), key=lambda row: row[1][0] not in _manual)
-                review_table = mo.ui.table([
-                    {
-                        "Rank": index,
-                        "String": repr(line),
-                        "Score": round(score, 6),
-                        "Occurrences": _occurrences[line],
-                        "Decision": "Keep" if _decisions[line] == "keep" else "Remove",
-                        "Decision source": "Manual" if line in _manual else "Slider",
-                    }
-                    for index, (line, score, _) in _table_order
-                ], selection=None, show_download=False, page_size=20)
-                _output.append(review_table)
-            else:
-                _output.append(mo.md("There are no borderline strings to review."))
-            mo.output.replace(mo.vstack(_output))
+        _cut = boundary.value if boundary is not None else 0
+        _manual = get_overrides()
+        _overrides = {line: _manual.get(line, index < _cut) for index, (line, _, _) in enumerate(ranked)}
+        _result = _finalize_filter(prepared, _overrides)
+        set_final(_result)
+        _, _, _report = _result
+        _summary = f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove"
+        if not ranked:
+            _summary += "\n\nThere are no borderline strings to review."
+        mo.output.replace(mo.md(_summary))
     return
 
 
