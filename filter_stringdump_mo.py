@@ -108,13 +108,30 @@ def _(get_prepared, mo):
         )
         force_keep = mo.ui.multiselect(_options, label="Always keep", full_width=True)
         force_remove = mo.ui.multiselect(_options, label="Always remove", full_width=True)
+        mo.output.replace(mo.vstack([mo.md("## Review borderline strings"), boundary]))
+    return boundary, force_keep, force_remove, prepared, ranked
+
+
+@app.cell
+def _(boundary, force_keep, force_remove, mo, ranked):
+    from html import escape as _escape
+
+    if boundary is not None:
+        def _neighbor(label, rank):
+            _text = "None"
+            if 1 <= rank <= len(ranked):
+                _line, _score, _ = ranked[rank - 1]
+                _text = f"#{rank}  {_line!r}  (score {_score:.6g})"
+            return mo.hstack([mo.md(f"**{label}**"), mo.Html(f"<code>{_escape(_text)}</code>")], justify="start", align="start")
+
+        _cut = boundary.value
         mo.output.replace(mo.vstack([
-            mo.md("## Review borderline strings"),
-            boundary,
+            _neighbor("Last above the boundary", _cut),
+            _neighbor("First below the boundary", _cut + 1),
             force_keep,
             force_remove,
         ]))
-    return boundary, force_keep, force_remove, prepared, ranked
+    return
 
 
 @app.cell
