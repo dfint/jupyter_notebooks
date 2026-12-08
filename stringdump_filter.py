@@ -7,7 +7,7 @@ import math
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -22,6 +22,7 @@ MIN_RECALL = 0.99
 REVIEW_LIMIT = 200
 MODEL_VERSION = 1
 DEFAULT_MODEL_FILENAME = "stringdump-filter-53.15.json.gz"
+LATEST_EXCEPTIONS_FILENAME = ".stringdump-exceptions.json"
 
 
 def read_lines(path: Path) -> list[str]:
@@ -198,9 +199,10 @@ class PreparedFilter:
     lines: list[str]
     rejected: set[str]
     review: list[tuple[str, float, str]]
+    extra_review: list[tuple[str, float, str]] = field(default_factory=list)
 
 
-def prepare_filter(model_path: Path, input_path: Path):
+def prepare_filter(model_path: Path, input_path: Path, *, saved_exceptions=()):
     with gzip.open(model_path, "rt", encoding="utf-8") as stream:
         model = json.load(stream)
     if model["version"] != MODEL_VERSION:
@@ -211,23 +213,48 @@ def prepare_filter(model_path: Path, input_path: Path):
     scored = dict(zip(unknown, map(float, score(unknown, model)), strict=True))
     threshold = model["threshold"]
     rejected = {line for line, value in scored.items() if value < threshold}
-    return PreparedFilter(lines, rejected, review_rows(scored, threshold))
+    review = review_rows(scored, threshold)
+    reviewed = {line for line, _, _ in review}
+    extra_review = [
+        (line, scored[line], "reject" if line in rejected else "keep")
+        for line in saved_exceptions
+        if line in scored and line not in reviewed
+    ]
+    return PreparedFilter(lines, rejected, review, extra_review)
 
 
-def finalize_filter(prepared: PreparedFilter, overrides: dict[str, bool] | None = None):
-    """Apply review decisions to every occurrence and build the output files' contents."""
+def review_window(ranked, cutoff: int, exceptions: dict[str, bool]):
+    """Fill each side of the cutoff with up to eight non-exception rows."""
+    above = []
+    below = []
+    for rank, row in enumerate(ranked, 1):
+        if row[0] not in exceptions:
+            side = above if rank <= cutoff else below
+            side.append((rank, row))
+    return above[-8:] + below[:8]
+
+
+def finalize_filter(
+    prepared: PreparedFilter,
+    overrides: dict[str, bool] | None = None,
+    *,
+    manual_overrides: dict[str, bool] | None = None,
+):
+    """Apply slider decisions and exact manual matches to every occurrence."""
     overrides = overrides or {}
+    decisions = {
+        line: overrides[line]
+        for line, _, _ in (*prepared.review, *prepared.extra_review)
+        if line in overrides
+    }
+    decisions.update(manual_overrides or {})
     rejected = prepared.rejected.copy()
-    rows = []
-    for line, score, decision in prepared.review:
-        if line in overrides:
-            if overrides[line]:
-                decision = "keep"
-                rejected.discard(line)
-            else:
-                decision = "reject"
-                rejected.add(line)
-        rows.append((line, score, decision))
+    rejected.difference_update(line for line, keep in decisions.items() if keep)
+    rejected.update(line for line, keep in decisions.items() if not keep)
+    rows = [
+        (line, score, "reject" if line in rejected else "keep")
+        for line, score, _ in prepared.review
+    ]
 
     kept = [line for line in prepared.lines if line not in rejected]
     report = {
@@ -239,16 +266,56 @@ def finalize_filter(prepared: PreparedFilter, overrides: dict[str, bool] | None 
     return kept, rows, report
 
 
+def _exception_paths(output_path: Path) -> tuple[Path, Path]:
+    return (
+        output_path.with_name(f"{output_path.name}.keep.txt"),
+        output_path.with_name(f"{output_path.name}.remove.txt"),
+    )
+
+
+def load_exceptions(directory: Path) -> dict[str, bool]:
+    """Read the last saved exception pair, with a fallback for older exports."""
+    marker = directory / LATEST_EXCEPTIONS_FILENAME
+    try:
+        output_name = json.loads(marker.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        pairs = []
+        for keep_path in directory.glob("*.keep.txt"):
+            name = keep_path.name.removesuffix(".keep.txt")
+            if not name or name in (".", ".."):
+                continue
+            output = directory / name
+            _, remove_path = _exception_paths(output)
+            if keep_path.is_file() and remove_path.is_file():
+                modified = max(keep_path.stat().st_mtime_ns, remove_path.stat().st_mtime_ns)
+                pairs.append((modified, output.name))
+        if not pairs:
+            return {}
+        _, output_name = max(pairs)
+
+    if not isinstance(output_name, str) or output_name in ("", "..") or Path(output_name).name != output_name:
+        raise ValueError(f"Invalid output filename in {marker.name}.")
+
+    keep_path, remove_path = _exception_paths(directory / output_name)
+    kept = set(read_lines(keep_path))
+    removed = set(read_lines(remove_path))
+    if conflict := kept & removed:
+        raise ValueError(f"String {min(conflict)!r} appears in both {keep_path.name} and {remove_path.name}.")
+    return dict.fromkeys(kept, True) | dict.fromkeys(removed, False)
+
+
 def save_filtered(
     kept, rows, output_path: Path, review_path: Path, *, manual_overrides: dict[str, bool] | None = None,
 ) -> tuple[Path, ...]:
     dumps = {output_path: kept}
+    marker = None
     if manual_overrides is not None:
-        for keep, suffix in ((True, "keep"), (False, "remove")):
-            exception_path = output_path.with_name(f"{output_path.name}.{suffix}.txt")
-            dumps[exception_path] = sorted(line for line, decision in manual_overrides.items() if decision == keep)
+        keep_path, remove_path = _exception_paths(output_path)
+        dumps[keep_path] = sorted(line for line, keep in manual_overrides.items() if keep)
+        dumps[remove_path] = sorted(line for line, keep in manual_overrides.items() if not keep)
+        marker = output_path.parent / LATEST_EXCEPTIONS_FILENAME
 
-    if review_path in dumps:
+    if review_path in dumps or marker in (*dumps, review_path):
         raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
 
     created = []
@@ -264,6 +331,11 @@ def save_filtered(
             writer = csv.writer(files[review_path])
             writer.writerow(("text", "score", "decision"))
             writer.writerows(rows)
+        if marker is not None:
+            with TemporaryDirectory(dir=marker.parent) as folder:
+                temporary_marker = Path(folder) / marker.name
+                temporary_marker.write_text(json.dumps(output_path.name) + "\n", encoding="utf-8")
+                temporary_marker.replace(marker)
     except (OSError, ValueError):
         for path in created:
             path.unlink()

@@ -72,8 +72,11 @@ def _(mo, process_form):
 
 @app.cell
 def _(Path, mo, process_form, set_feedback, set_final, set_overrides, set_prepared):
+    from functools import partial as _partial
+
     from stringdump_filter import (
         DEFAULT_MODEL_FILENAME as _model_name,
+        load_exceptions as _load_exceptions,
         prepare_filter as _prepare_filter,
         run_with_uploads as _run_with_uploads,
     )
@@ -85,10 +88,13 @@ def _(Path, mo, process_form, set_feedback, set_final, set_overrides, set_prepar
         set_prepared(None)
         try:
             _model = Path(__file__).resolve().with_name(_model_name)
-            _result = _run_with_uploads(_prepare_filter, ((process_form.value, "input dump"),), _model)
+            _saved = _load_exceptions(Path.cwd())
+            _prepare = _partial(_prepare_filter, saved_exceptions=_saved)
+            _result = _run_with_uploads(_prepare, ((process_form.value, "input dump"),), _model)
         except (OSError, ValueError) as error:
             mo.output.replace(mo.callout(str(error), kind="danger"))
         else:
+            set_overrides(_saved)
             set_prepared(_result)
     return
 
@@ -99,8 +105,8 @@ def _(get_prepared, mo):
     ranked = []
     boundary = None
 
-    if prepared is not None and prepared.review:
-        ranked = sorted(prepared.review, key=lambda row: (-row[1], row[0]))
+    if prepared is not None and (prepared.review or prepared.extra_review):
+        ranked = sorted((*prepared.review, *prepared.extra_review), key=lambda row: (-row[1], row[0]))
         boundary = mo.ui.slider(
             0,
             len(ranked),
@@ -118,15 +124,17 @@ def _(get_prepared, mo):
 def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
     from collections import Counter as _Counter
 
-    if boundary is not None:
-        _cut = boundary.value
-        _radius = 4
+    from stringdump_filter import review_window as _review_window
+
+    if prepared is not None:
+        _cut = boundary.value if boundary is not None else 0
         _occurrences = _Counter(prepared.lines)
         _overrides = get_overrides()
-        _ranked = list(enumerate(ranked, 1))
+        _metadata = {line: (rank, score) for rank, (line, score, _) in enumerate(ranked, 1)}
+        _line_by_display = {repr(line): line for line in _metadata.keys() | _overrides.keys()}
 
         def _change(table, decision):
-            _selected = {ranked[row["Rank"] - 1][0] for row in table.value}
+            _selected = {_line_by_display[row["String"]] for row in table.value}
             if not _selected:
                 return
 
@@ -138,57 +146,52 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
 
             set_overrides(update)
 
-        def _row(rank, line, score):
+        def _row(line):
+            _rank, _score = _metadata.get(line, (None, None))
             return {
-                "Rank": rank,
+                "Rank": _rank,
                 "String": repr(line),
-                "Score": round(score, 6),
+                "Score": round(_score, 6) if _score is not None else None,
                 "Occurrences": _occurrences[line],
             }
 
-        def _table(rows):
+        def _table(rows, *, pagination=None):
             return mo.ui.table(
                 rows,
                 selection="multi",
+                pagination=pagination,
                 wrapped_columns=["String"],
                 show_download=False,
                 show_data_types=False,
             )
 
-        _window = []
-        for _rank, (_line, _score, _) in _ranked[max(0, _cut - _radius):_cut + _radius]:
-            _slider = _rank <= _cut
-            _window.append({
-                **_row(_rank, _line, _score),
-                "Slider": "Keep" if _slider else "Remove",
-                "Decision": "Keep" if _overrides.get(_line, _slider) else "Remove",
-            })
+        _window = [
+            {**_row(line), "Slider": "Keep" if rank <= _cut else "Remove"}
+            for rank, (line, _, _) in _review_window(ranked, _cut, _overrides)
+        ]
 
-        review_table = _table(_window)
+        _empty = {column: [] for column in ("Rank", "String", "Score", "Occurrences")}
+        review_table = _table(_window or {**_empty, "Slider": []}, pagination=False)
         keep_selected = mo.ui.button(
             label="Always keep selected",
+            disabled=not _window,
             on_click=lambda _: _change(review_table, True),
         )
         remove_selected = mo.ui.button(
             label="Always remove selected",
+            disabled=not _window,
             on_click=lambda _: _change(review_table, False),
-        )
-        reset_selected = mo.ui.button(
-            label="Use slider for selected",
-            on_click=lambda _: _change(review_table, None),
         )
 
         def _exception_controls(decision):
-            _rows = [
-                _row(rank, line, score)
-                for rank, (line, score, _) in _ranked
-                if _overrides.get(line) is decision
-            ]
-            _empty = {column: [] for column in ("Rank", "String", "Score", "Occurrences")}
-            table = _table(_rows or _empty)
+            _lines = sorted(
+                (line for line, keep in _overrides.items() if keep is decision),
+                key=lambda line: (_metadata.get(line, (len(ranked) + 1, None))[0], line),
+            )
+            table = _table([_row(line) for line in _lines] or _empty)
             undo = mo.ui.button(
                 label="Undo selected",
-                disabled=not _rows,
+                disabled=not _lines,
                 on_click=lambda _: _change(table, None),
             )
             return table, undo
@@ -197,7 +200,7 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
         remove_table, undo_remove = _exception_controls(False)
         mo.output.replace(mo.vstack([
             review_table,
-            mo.hstack([keep_selected, remove_selected, reset_selected], justify="start", wrap=True),
+            mo.hstack([keep_selected, remove_selected], justify="start", wrap=True),
             mo.md("### Always keep"),
             keep_table,
             undo_keep,
@@ -218,8 +221,8 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_feedback, set_final):
     else:
         _cut = boundary.value if boundary is not None else 0
         _manual = get_overrides()
-        _overrides = {line: _manual.get(line, index < _cut) for index, (line, _, _) in enumerate(ranked)}
-        _result = _finalize_filter(prepared, _overrides)
+        _slider = {line: index < _cut for index, (line, _, _) in enumerate(ranked)}
+        _result = _finalize_filter(prepared, _slider, manual_overrides=_manual)
         set_final((*_result, _manual))
         _, _, _report = _result
         _summary = f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove"

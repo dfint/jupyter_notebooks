@@ -1,6 +1,7 @@
 import csv
 import gzip
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,10 @@ from stringdump_filter import (
     PreparedFilter,
     filter_dump,
     finalize_filter,
+    load_exceptions,
+    prepare_filter,
     review_rows,
+    review_window,
     save_filtered,
     train,
 )
@@ -111,3 +115,68 @@ def test_save_filtered_exports_only_manual_exceptions_and_preserves_whitespace(t
     assert set(paths) == {output, review, keep_file, remove_file}
     assert keep_file.read_bytes() == b" keep \n"
     assert remove_file.read_bytes() == b"remove \n"
+
+
+def test_load_exceptions_tracks_latest_save_without_restoring_undone_rows(tmp_path: Path):
+    assert load_exceptions(tmp_path) == {}
+
+    old_keep = tmp_path / "old.txt.keep.txt"
+    old_remove = tmp_path / "old.txt.remove.txt"
+    old_keep.write_bytes(b" keep \n")
+    old_remove.write_bytes(b"remove \n")
+    older_keep = tmp_path / "older.txt.keep.txt"
+    older_remove = tmp_path / "older.txt.remove.txt"
+    older_keep.write_bytes(b"obsolete\n")
+    older_remove.write_bytes(b"")
+    for path in (older_keep, older_remove):
+        os.utime(path, (1, 1))
+    assert load_exceptions(tmp_path) == {" keep ": True, "remove ": False}
+
+    save_filtered([], [], tmp_path / "new.txt", tmp_path / "review.csv", manual_overrides={"remove ": False})
+    for path in (old_keep, old_remove):
+        os.utime(path, (2_000_000_000, 2_000_000_000))
+    assert load_exceptions(tmp_path) == {"remove ": False}
+
+    with pytest.raises(FileExistsError):
+        save_filtered([], [], tmp_path / "failed.txt", tmp_path / "review.csv", manual_overrides={"failed": True})
+    assert load_exceptions(tmp_path) == {"remove ": False}
+    assert not (tmp_path / "failed.txt.keep.txt").exists()
+
+    save_filtered([], [], tmp_path / "cleared.txt", tmp_path / "cleared.csv", manual_overrides={})
+    assert load_exceptions(tmp_path) == {}
+
+
+def test_saved_exceptions_apply_outside_review_and_can_rejoin_ranking(tmp_path: Path):
+    model = tmp_path / "model.json.gz"
+    with gzip.open(model, "wt", encoding="utf-8") as stream:
+        json.dump({
+            "version": MODEL_VERSION,
+            "method": "trigrams",
+            "reference": ["known"],
+            "weights": {},
+            "threshold": 0.5,
+        }, stream)
+    source = tmp_path / "source.txt"
+    source.write_text("known\n" + "".join(f"candidate-{i:03}\n" for i in range(210)) + "zzz\nzzz\n")
+    manual = {"zzz": True, "known": False, "absent": True}
+    prepared = prepare_filter(model, source, saved_exceptions=manual)
+
+    assert len(prepared.review) == 200
+    assert prepared.extra_review == [("zzz", 0.0, "reject")]
+    kept, _, _ = finalize_filter(prepared, manual_overrides=manual)
+    assert kept == ["zzz", "zzz"]
+
+    ranked = sorted((*prepared.review, *prepared.extra_review))
+    assert "zzz" not in [row[0] for _, row in review_window(ranked, len(ranked), manual)]
+    del manual["zzz"]
+    assert review_window(ranked, len(ranked), manual)[-1] == (len(ranked), ("zzz", 0.0, "reject"))
+
+
+def test_review_window_refills_both_sides_when_exceptions_are_hidden():
+    ranked = [(f"line-{rank}", float(30 - rank), "keep") for rank in range(1, 31)]
+    exceptions = {"line-12": True, "line-14": False, "line-16": True}
+    window = review_window(ranked, 15, exceptions)
+    assert [rank for rank, _ in window] == [6, 7, 8, 9, 10, 11, 13, 15, 17, 18, 19, 20, 21, 22, 23, 24]
+
+    del exceptions["line-14"]
+    assert [rank for rank, _ in review_window(ranked, 15, exceptions)][:8] == [7, 8, 9, 10, 11, 13, 14, 15]
