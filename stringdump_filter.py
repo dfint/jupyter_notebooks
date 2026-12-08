@@ -1,0 +1,211 @@
+"""Train and apply classifiers to UTF-8 executable string dumps."""
+
+import csv
+import gzip
+import json
+import math
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.svm import LinearSVC
+
+SEED = 42
+MIN_RECALL = 0.99
+REVIEW_LIMIT = 200
+MODEL_VERSION = 1
+
+
+def read_lines(path: Path) -> list[str]:
+    with path.open(encoding="utf-8") as stream:
+        return [line.removesuffix("\n") for line in stream]
+
+
+def trigrams(line: str) -> Iterator[str]:
+    padded = b" " + line.encode("utf-8").strip() + b" "
+    for index in range(len(padded) - 2):
+        yield padded[index : index + 3].hex()
+
+
+def trigram_scores(lines, weights):
+    return np.array([
+        math.sqrt(
+            sum(weights.get(trigram, 0) for trigram in trigrams(line))
+            / math.log1p(len(line.encode("utf-8")))
+        ) if line else 0.0
+        for line in lines
+    ])
+
+
+def vectorizer(vocabulary=None):
+    return CountVectorizer(
+        analyzer="char", ngram_range=(2, 5), lowercase=False,
+        binary=True, min_df=2, vocabulary=vocabulary,
+    )
+
+
+def score(lines, model):
+    if model["method"] == "trigrams":
+        return trigram_scores(lines, model["weights"])
+    if not lines:
+        return np.empty(0)
+    features = vectorizer(model["vocabulary"]).transform(lines)
+    return features @ np.asarray(model["weights"]) + model["intercept"]
+
+
+def metrics(labels, scores, threshold):
+    kept = scores >= threshold
+    return {
+        "reference_recall": float(kept[labels].mean()),
+        "outside_reference_rejected": float((~kept[~labels]).mean()),
+    }
+
+
+def calibrate(labels, scores):
+    positive_scores = np.sort(scores[labels])
+    allowed_misses = len(positive_scores) - math.ceil(MIN_RECALL * len(positive_scores))
+    threshold = float(positive_scores[allowed_misses])
+    return threshold, metrics(labels, scores, threshold)
+
+
+def train(candidates_path: Path, reference_path: Path, model_path: Path):
+    candidates = set(read_lines(candidates_path))
+    reference = set(read_lines(reference_path))
+    lines = sorted(candidates)
+    labels = np.array([line in reference for line in lines], dtype=bool)
+    counts = {
+        "intersection": len(candidates & reference),
+        "candidates_only": len(candidates - reference),
+        "reference_only": len(reference - candidates),
+    }
+    try:
+        train_lines, remaining, train_labels, remaining_labels = train_test_split(
+            lines, labels, test_size=0.4, stratify=labels, random_state=SEED,
+        )
+        calibration_lines, test_lines, calibration_labels, test_labels = train_test_split(
+            remaining, remaining_labels, test_size=0.5, stratify=remaining_labels,
+            random_state=SEED,
+        )
+        if any(len(set(part)) != 2 for part in (train_labels, calibration_labels, test_labels)):
+            raise ValueError("both classes must be present in each split")
+    except ValueError as error:
+        raise ValueError(f"Insufficient training data ({counts}): {error}") from error
+
+    counts_by_trigram = Counter(
+        trigram
+        for line, label in zip(train_lines, train_labels, strict=True) if label
+        for trigram in trigrams(line)
+    )
+    max_count = max(counts_by_trigram.values(), default=1)
+    baseline = {
+        "method": "trigrams",
+        "weights": {key: value / max_count for key, value in counts_by_trigram.items()},
+    }
+    encoder = vectorizer()
+    features = encoder.fit_transform(train_lines)
+    calibration_features = encoder.transform(calibration_lines)
+
+    models = [baseline]
+    calibration_scores = [score(calibration_lines, baseline)]
+    for name, classifier in (
+        ("logistic_regression", LogisticRegression(max_iter=1000, random_state=SEED)),
+        ("linear_svm", LinearSVC(random_state=SEED)),
+    ):
+        classifier.fit(features, train_labels)
+        models.append({
+            "method": name,
+            "weights": classifier.coef_[0].tolist(),
+            "intercept": float(classifier.intercept_[0]),
+            "vocabulary": encoder.vocabulary_,
+        })
+        calibration_scores.append(classifier.decision_function(calibration_features))
+
+    report = {"counts": counts, "calibration": {}}
+    for model, scores in zip(models, calibration_scores, strict=True):
+        threshold, results = calibrate(calibration_labels, scores)
+        model["threshold"] = threshold
+        report["calibration"][model["method"]] = {"threshold": threshold, **results}
+    best = max(
+        models,
+        key=lambda model: (
+            report["calibration"][model["method"]]["outside_reference_rejected"],
+            report["calibration"][model["method"]]["reference_recall"],
+        ),
+    )
+    test_scores = score(test_lines, best)
+    report["selected"] = best["method"]
+    report["test"] = metrics(test_labels, test_scores, best["threshold"])
+    test_rejected = [
+        (line, float(value), bool(label))
+        for line, value, label in zip(test_lines, test_scores, test_labels, strict=True)
+        if value < best["threshold"]
+    ]
+    report["test_rejected_examples"] = {
+        "closest": sorted(test_rejected, key=lambda row: (-row[1], row[0]))[:10],
+        "lowest_scoring": sorted(test_rejected, key=lambda row: (row[1], row[0]))[:10],
+        "in_reference": [row for row in test_rejected if row[2]][:20],
+    }
+
+    artifact = {"version": MODEL_VERSION, "reference": sorted(reference), **best}
+    compressed = gzip.compress(json.dumps(artifact, sort_keys=True).encode(), mtime=0)
+    with model_path.open("xb") as stream:
+        stream.write(compressed)
+    return report
+
+
+def review_rows(scored, threshold):
+    rejected = sorted(
+        ((line, value, "reject") for line, value in scored.items() if value < threshold),
+        key=lambda row: (-row[1], row[0]),
+    )
+    accepted = sorted(
+        ((line, value, "keep") for line, value in scored.items() if value >= threshold),
+        key=lambda row: (row[1], row[0]),
+    )
+    half = REVIEW_LIMIT // 2
+    rejected_count = min(len(rejected), max(half, REVIEW_LIMIT - len(accepted)))
+    accepted_count = REVIEW_LIMIT - rejected_count
+    rows = rejected[:rejected_count] + accepted[:accepted_count]
+    return sorted(rows, key=lambda row: (abs(row[1] - threshold), row[0]))
+
+
+def filter_dump(model_path: Path, input_path: Path, output_path: Path):
+    review_path = output_path.with_name(f"{output_path.name}.review.csv")
+    with gzip.open(model_path, "rt", encoding="utf-8") as stream:
+        model = json.load(stream)
+    if model["version"] != MODEL_VERSION:
+        raise ValueError(f"Unsupported model version: {model['version']}")
+    reference = set(model["reference"])
+    lines = read_lines(input_path)
+    unknown = sorted(set(lines) - reference)
+    scored = dict(zip(unknown, map(float, score(unknown, model)), strict=True))
+    threshold = model["threshold"]
+    kept = [line for line in lines if line in reference or scored[line] >= threshold]
+    rows = review_rows(scored, threshold)
+
+    created = []
+    try:
+        with output_path.open("x", encoding="utf-8", newline="") as output:
+            created.append(output_path)
+            with review_path.open("x", encoding="utf-8", newline="") as review:
+                created.append(review_path)
+                output.writelines(f"{line}\n" for line in kept)
+                writer = csv.writer(review)
+                writer.writerow(("text", "score", "decision"))
+                writer.writerows(rows)
+    except OSError:
+        for path in created:
+            path.unlink()
+        raise
+
+    return {
+        "input": len(lines),
+        "kept": len(kept),
+        "rejected": len(lines) - len(kept),
+        "review": len(rows),
+        "review_path": str(review_path),
+    }
