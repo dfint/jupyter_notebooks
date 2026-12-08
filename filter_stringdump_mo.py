@@ -17,25 +17,19 @@ def _():
 
 @app.cell
 def _(mo):
-    model_picker = mo.ui.file_browser(multiple=False, label="Model")
+    model_picker = mo.ui.file(label="Model")
     return (model_picker,)
 
 
 @app.cell
 def _(mo):
-    input_picker = mo.ui.file_browser(multiple=False, label="Input dump")
+    input_picker = mo.ui.file(label="Input dump")
     return (input_picker,)
 
 
 @app.cell
 def _(mo):
-    output_folder_picker = mo.ui.file_browser(selection_mode="directory", multiple=False, label="Output folder")
-    return (output_folder_picker,)
-
-
-@app.cell
-def _(mo):
-    output_name = mo.ui.text(value="filtered.txt", label="Output filename")
+    output_name = mo.ui.text(value="filtered.txt", label="Output filename", full_width=True)
     return (output_name,)
 
 
@@ -50,7 +44,6 @@ def _(
     input_picker,
     mo,
     model_picker,
-    output_folder_picker,
     output_name,
     submit,
 ):
@@ -58,7 +51,6 @@ def _(
         mo.md("# Filter a string dump"),
         model_picker,
         input_picker,
-        output_folder_picker,
         output_name,
         submit,
     ])
@@ -66,13 +58,12 @@ def _(
 
 
 @app.cell
-def _(input_picker, model_picker, output_folder_picker, output_name, submit):
+def _(input_picker, model_picker, output_name, submit):
     request = None
     if submit.value:
         request = {
             "model": model_picker.value,
             "input": input_picker.value,
-            "output_folder": output_folder_picker.value,
             "output_name": output_name.value,
         }
     return (request,)
@@ -80,14 +71,14 @@ def _(input_picker, model_picker, output_folder_picker, output_name, submit):
 
 @app.cell
 def _(filter_dump, mo, request):
-    from stringdump_filter import output_path as _output_path, selected_path as _selected_path
+    from stringdump_filter import run_with_uploads as _run_with_uploads
 
     if request is not None:
         try:
-            report = filter_dump(
-                _selected_path(request["model"], "model"),
-                _selected_path(request["input"], "input dump"),
-                _output_path(request["output_folder"], request["output_name"]),
+            report = _run_with_uploads(
+                filter_dump,
+                ((request["model"], "model"), (request["input"], "input dump")),
+                request["output_name"],
             )
             mo.output.replace(mo.json(report))
         except (OSError, ValueError) as error:

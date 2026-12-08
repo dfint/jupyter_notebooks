@@ -7,6 +7,7 @@ import math
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from sklearn.feature_extraction.text import CountVectorizer
@@ -226,17 +227,19 @@ def run_cli(operation, description, path_arguments):
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
-def selected_path(files, label: str) -> Path:
-    """Read a single selection from a marimo file browser."""
-    if len(files) != 1:
-        raise ValueError(f"Select one {label}.")
-    return files[0].path
 
-
-def output_path(folders, filename: str) -> Path:
-    """Resolve a new filename in the directory selected for output."""
-    directory = selected_path(folders, "output folder")
+def run_with_uploads(operation, uploads, filename: str):
+    """Run a path-based operation on the files uploaded in a notebook."""
     name = Path(filename)
-    if not name.name or name.name == ".." or name.name != filename:
-        raise ValueError("Enter a filename for the selected output folder.")
-    return directory / name
+    if not filename.strip() or name.name in ("", "..") or name.name != filename:
+        raise ValueError("Enter a filename for the current folder.")
+
+    with TemporaryDirectory() as folder:
+        paths = []
+        for index, (files, label) in enumerate(uploads):
+            if len(files) != 1:
+                raise ValueError(f"Choose one {label} file.")
+            path = Path(folder) / str(index)
+            path.write_bytes(files[0].contents)
+            paths.append(path)
+        return operation(*paths, Path.cwd() / name)

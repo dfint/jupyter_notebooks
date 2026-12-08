@@ -17,25 +17,19 @@ def _():
 
 @app.cell
 def _(mo):
-    candidates_picker = mo.ui.file_browser(multiple=False, label="Candidate dump")
+    candidates_picker = mo.ui.file(label="Candidate dump")
     return (candidates_picker,)
 
 
 @app.cell
 def _(mo):
-    reference_picker = mo.ui.file_browser(multiple=False, label="Reference dump")
+    reference_picker = mo.ui.file(label="Reference dump")
     return (reference_picker,)
 
 
 @app.cell
 def _(mo):
-    output_folder_picker = mo.ui.file_browser(selection_mode="directory", multiple=False, label="Output folder")
-    return (output_folder_picker,)
-
-
-@app.cell
-def _(mo):
-    output_name = mo.ui.text(value="stringdump-filter-53.15.json.gz", label="Output filename")
+    output_name = mo.ui.text(value="stringdump-filter-53.15.json.gz", label="Output filename", full_width=True)
     return (output_name,)
 
 
@@ -49,7 +43,6 @@ def _(mo):
 def _(
     candidates_picker,
     mo,
-    output_folder_picker,
     output_name,
     reference_picker,
     submit,
@@ -58,7 +51,6 @@ def _(
         mo.md("# Train the string dump filter"),
         candidates_picker,
         reference_picker,
-        output_folder_picker,
         output_name,
         submit,
     ])
@@ -68,7 +60,6 @@ def _(
 @app.cell
 def _(
     candidates_picker,
-    output_folder_picker,
     output_name,
     reference_picker,
     submit,
@@ -78,7 +69,6 @@ def _(
         request = {
             "candidates": candidates_picker.value,
             "reference": reference_picker.value,
-            "output_folder": output_folder_picker.value,
             "output_name": output_name.value,
         }
     return (request,)
@@ -86,14 +76,14 @@ def _(
 
 @app.cell
 def _(mo, request, train):
-    from stringdump_filter import output_path as _output_path, selected_path as _selected_path
+    from stringdump_filter import run_with_uploads as _run_with_uploads
 
     if request is not None:
         try:
-            report = train(
-                _selected_path(request["candidates"], "candidate dump"),
-                _selected_path(request["reference"], "reference dump"),
-                _output_path(request["output_folder"], request["output_name"]),
+            report = _run_with_uploads(
+                train,
+                ((request["candidates"], "candidate dump"), (request["reference"], "reference dump")),
+                request["output_name"],
             )
             mo.output.replace(mo.json(report))
         except (OSError, ValueError) as error:
