@@ -172,6 +172,8 @@ def _(
             if ranked:
                 _occurrences = _Counter(prepared.lines)
                 _decisions = {line: decision for line, _, decision in _final_rows}
+                _manual = _manual_keep | _manual_remove
+                _table_order = sorted(enumerate(ranked, 1), key=lambda row: row[1][0] not in _manual)
                 review_table = mo.ui.table([
                     {
                         "Rank": index,
@@ -179,9 +181,9 @@ def _(
                         "Score": round(score, 6),
                         "Occurrences": _occurrences[line],
                         "Decision": "Keep" if _decisions[line] == "keep" else "Remove",
-                        "Manual": line in _manual_keep or line in _manual_remove,
+                        "Decision source": "Manual" if line in _manual else "Slider",
                     }
-                    for index, (line, score, _) in enumerate(ranked, 1)
+                    for index, (line, score, _) in _table_order
                 ], selection=None, show_download=False, page_size=20)
                 _output.append(review_table)
             else:
