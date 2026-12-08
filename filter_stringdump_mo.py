@@ -41,11 +41,10 @@ def _(get_final, mo, set_feedback):
         _final = get_final()
         if value is None or _final is None:
             return
-        _kept, _rows, _, _manual = _final
+        _kept, _manual = _final
         try:
-            _output = _output_file(value["dump"])
-            _review = _output_file(value["review"])
-            _saved = _save_filtered(_kept, _rows, _output, _review, manual_overrides=_manual)
+            _output = _output_file(value)
+            _saved = _save_filtered(_kept, (), _output, manual_overrides=_manual)
         except (OSError, ValueError) as error:
             set_feedback((str(error), "danger"))
         else:
@@ -54,13 +53,8 @@ def _(get_final, mo, set_feedback):
 
     input_file = mo.ui.file(label="Input dump")
     output_name = mo.ui.text(value="filtered.txt", label="Filtered dump filename", full_width=True)
-    review_name = mo.ui.text(value="filtered.txt.review.csv", label="Review CSV filename", full_width=True)
-
     process_form = input_file.form(submit_button_label="Filter dump")
-    save_form = mo.md("{dump}\n\n{review}").batch(
-        dump=output_name,
-        review=review_name,
-    ).form(submit_button_label="Save files", on_change=_save)
+    save_form = output_name.form(submit_button_label="Save files", on_change=_save)
     return process_form, save_form
 
 
@@ -240,9 +234,8 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_feedback, set_final):
         _cut = boundary.value if boundary is not None else 0
         _manual = get_overrides()
         _slider = {line: index < _cut for index, (line, _, _) in enumerate(ranked)}
-        _result = _finalize_filter(prepared, _slider, manual_overrides=_manual)
-        set_final((*_result, _manual))
-        _, _, _report = _result
+        _kept, _, _report = _finalize_filter(prepared, _slider, manual_overrides=_manual)
+        set_final((_kept, _manual))
         _summary = f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove"
         if not ranked:
             _summary += "\n\nThere are no borderline strings to review."

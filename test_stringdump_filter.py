@@ -180,3 +180,19 @@ def test_review_window_refills_both_sides_when_exceptions_are_hidden():
 
     del exceptions["line-14"]
     assert [rank for rank, _ in review_window(ranked, 15, exceptions)][:8] == [7, 8, 9, 10, 11, 13, 14, 15]
+
+
+def test_save_filtered_dump_without_review_csv(tmp_path: Path):
+    output = tmp_path / "filtered.txt"
+    keep = tmp_path / "filtered.txt.keep.txt"
+    remove = tmp_path / "filtered.txt.remove.txt"
+    review = tmp_path / "filtered.txt.review.csv"
+    review.write_bytes(b"existing CSV")
+
+    paths = save_filtered(["kept"], (), output, manual_overrides={"kept": True, "removed": False})
+
+    assert set(paths) == {output, keep, remove}
+    assert output.read_bytes() == b"kept\n"
+    assert keep.read_bytes() == b"kept\n"
+    assert remove.read_bytes() == b"removed\n"
+    assert review.read_bytes() == b"existing CSV"

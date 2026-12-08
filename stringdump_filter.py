@@ -305,7 +305,7 @@ def load_exceptions(directory: Path) -> dict[str, bool]:
 
 
 def save_filtered(
-    kept, rows, output_path: Path, review_path: Path, *, manual_overrides: dict[str, bool] | None = None,
+    kept, rows, output_path: Path, review_path: Path | None = None, *, manual_overrides: dict[str, bool] | None = None,
 ) -> tuple[Path, ...]:
     dumps = {output_path: kept}
     marker = None
@@ -315,22 +315,27 @@ def save_filtered(
         dumps[remove_path] = sorted(line for line, keep in manual_overrides.items() if not keep)
         marker = output_path.parent / LATEST_EXCEPTIONS_FILENAME
 
-    if review_path in dumps or marker in (*dumps, review_path):
+    if review_path in dumps or (marker is not None and marker in (*dumps, review_path)):
         raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
+
+    paths = list(dumps)
+    if review_path is not None:
+        paths.append(review_path)
 
     created = []
     try:
         with ExitStack() as stack:
             files = {}
-            for path in (*dumps, review_path):
+            for path in paths:
                 files[path] = stack.enter_context(path.open("x", encoding="utf-8", newline=""))
                 created.append(path)
 
             for path, lines in dumps.items():
                 files[path].writelines(f"{line}\n" for line in lines)
-            writer = csv.writer(files[review_path])
-            writer.writerow(("text", "score", "decision"))
-            writer.writerows(rows)
+            if review_path is not None:
+                writer = csv.writer(files[review_path])
+                writer.writerow(("text", "score", "decision"))
+                writer.writerows(rows)
         if marker is not None:
             with TemporaryDirectory(dir=marker.parent) as folder:
                 temporary_marker = Path(folder) / marker.name
