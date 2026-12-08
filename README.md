@@ -20,7 +20,7 @@ uv run --locked filter_stringdump_mo.py \
   --output /path/to/filtered.txt
 ```
 
-For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. The notebook loads `stringdump-filter-53.15.json.gz` from the notebook directory. Upload the dump and click **Filter dump**. The review table ranks borderline strings by model score. Move the slider to keep more or fewer of the top-ranked strings, or use **Always keep** and **Always remove** for exceptions. These choices apply to every occurrence of each reviewed string. Enter filenames for the filtered dump and review CSV, then click **Save files**. The CLI uses the same default model and accepts `--model` to override it.
+For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. The notebook loads `stringdump-filter-53.15.json.gz` from the notebook directory. Upload the dump and click **Filter dump**. The review table ranks borderline strings by model score. Move the slider to keep more or fewer of the top-ranked strings. The preview shows up to four rows on each side of the boundary. Use **Always keep** and **Always remove** for exceptions. These choices apply to every occurrence of each reviewed string. Enter filenames for the filtered dump and review CSV, then click **Save files**. The CLI uses the same default model and accepts `--model` to override it.
 
 The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The companion `filtered.txt.review.csv` contains up to 200 unique candidates closest to the threshold, drawn from both sides when available. The notebook writes the final decisions, including manual overrides, to the CSV. Use fresh output paths for both files on each run.
 

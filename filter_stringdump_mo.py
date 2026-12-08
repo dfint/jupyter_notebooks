@@ -117,22 +117,43 @@ def _(boundary, force_keep, force_remove, mo, ranked):
     from html import escape as _escape
 
     if boundary is not None:
-        def _neighbor(label, rank):
-            _text = "None"
-            if 1 <= rank <= len(ranked):
-                _line, _score, _ = ranked[rank - 1]
-                _text = f"#{rank}  {_line!r}  (score {_score:.6g})"
-            return mo.hstack([mo.md(f"**{label}**"), mo.Html(f"<code>{_escape(_text)}</code>")], justify="start", align="start")
-
         _cut = boundary.value
-        mo.output.replace(mo.vstack([
-            _neighbor("Last above the boundary", _cut),
-            _neighbor("First below the boundary", _cut + 1),
-            force_keep,
-            force_remove,
-        ]))
+        _radius = 4
+        _kept = set(force_keep.value)
+        _removed = set(force_remove.value)
+        _manual = dict.fromkeys(_kept, "Keep (manual)") | dict.fromkeys(_removed, "Remove (manual)")
+        _manual.update(dict.fromkeys(_kept & _removed, "Conflicting choices"))
+
+        def _rows(start, stop, default_decision, empty_message):
+            _items = []
+            for _rank, (_line, _score, _) in enumerate(ranked[start:stop], start + 1):
+                _decision = _manual.get(_line, default_decision)
+                _items.append(
+                    f'<tr><td>{_rank}</td>'
+                    f'<td><code style="overflow-wrap:anywhere;white-space:pre-wrap">{_escape(repr(_line))}</code></td>'
+                    f'<td>{_score:.6g}</td><td>{_decision}</td></tr>'
+                )
+            return "".join(_items) or f'<tr><td colspan="4">{empty_message}</td></tr>'
+
+        _above = _rows(max(0, _cut - _radius), _cut, "Keep", "No rows above the boundary")
+        _below = _rows(_cut, _cut + _radius, "Remove", "No rows below the boundary")
+        mo.output.replace(mo.Html(
+            '<table aria-label="Rows around the slider boundary" style="width:100%;border-collapse:collapse">'
+            '<thead><tr><th scope="col">Rank</th><th scope="col">String</th>'
+            '<th scope="col">Score</th><th scope="col">Decision</th></tr></thead>'
+            f'<tbody>{_above}'
+            '<tr><th colspan="4" style="border-block:1px solid currentColor;padding:0.25rem">'
+            'Slider boundary</th></tr>'
+            f'{_below}</tbody></table>'
+        ))
     return
 
+
+@app.cell
+def _(force_keep, force_remove, mo):
+    if force_keep is not None:
+        mo.output.replace(mo.vstack([force_keep, force_remove]))
+    return
 
 @app.cell
 def _(
