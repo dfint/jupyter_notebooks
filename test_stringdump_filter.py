@@ -1,7 +1,6 @@
 import csv
 import gzip
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -99,51 +98,68 @@ def test_finalize_filter_applies_review_decisions_to_all_occurrences():
 def test_save_filtered_exports_only_manual_exceptions_and_preserves_whitespace(tmp_path: Path):
     output = tmp_path / "filtered.txt"
     review = tmp_path / "review.csv"
-    keep_file = tmp_path / "filtered.txt.keep.txt"
-    remove_file = tmp_path / "filtered.txt.remove.txt"
+    keep_file = tmp_path / "exceptions.keep.txt"
+    remove_file = tmp_path / "exceptions.remove.txt"
     rows = [("slider only", 0.3, "keep"), (" keep ", 0.1, "keep"), ("remove ", 0.4, "reject")]
     overrides = {" keep ": True, "remove ": False}
 
     remove_file.write_bytes(b"existing exceptions")
+    review.write_bytes(b"existing CSV")
     with pytest.raises(FileExistsError):
         save_filtered(["slider only", " keep "], rows, output, review, manual_overrides=overrides)
     assert remove_file.read_bytes() == b"existing exceptions"
-    assert not any(path.exists() for path in (output, review, keep_file))
+    assert review.read_bytes() == b"existing CSV"
+    assert not any(path.exists() for path in (output, keep_file))
 
-    remove_file.unlink()
+    review.unlink()
     paths = save_filtered(["slider only", " keep "], rows, output, review, manual_overrides=overrides)
     assert set(paths) == {output, review, keep_file, remove_file}
     assert keep_file.read_bytes() == b" keep \n"
     assert remove_file.read_bytes() == b"remove \n"
 
 
-def test_load_exceptions_tracks_latest_save_without_restoring_undone_rows(tmp_path: Path):
-    assert load_exceptions(tmp_path) == {}
-
+def test_exceptions_use_the_same_files_for_different_dump_names(tmp_path: Path):
     old_keep = tmp_path / "old.txt.keep.txt"
-    old_remove = tmp_path / "old.txt.remove.txt"
-    old_keep.write_bytes(b" keep \n")
-    old_remove.write_bytes(b"remove \n")
-    older_keep = tmp_path / "older.txt.keep.txt"
-    older_remove = tmp_path / "older.txt.remove.txt"
-    older_keep.write_bytes(b"obsolete\n")
-    older_remove.write_bytes(b"")
-    for path in (older_keep, older_remove):
-        os.utime(path, (1, 1))
-    assert load_exceptions(tmp_path) == {" keep ": True, "remove ": False}
-
-    save_filtered([], [], tmp_path / "new.txt", tmp_path / "review.csv", manual_overrides={"remove ": False})
-    for path in (old_keep, old_remove):
-        os.utime(path, (2_000_000_000, 2_000_000_000))
-    assert load_exceptions(tmp_path) == {"remove ": False}
-
-    with pytest.raises(FileExistsError):
-        save_filtered([], [], tmp_path / "failed.txt", tmp_path / "review.csv", manual_overrides={"failed": True})
-    assert load_exceptions(tmp_path) == {"remove ": False}
-    assert not (tmp_path / "failed.txt.keep.txt").exists()
-
-    save_filtered([], [], tmp_path / "cleared.txt", tmp_path / "cleared.csv", manual_overrides={})
+    old_keep.write_bytes(b"old exception\n")
     assert load_exceptions(tmp_path) == {}
+
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    keep_file = tmp_path / "exceptions.keep.txt"
+    remove_file = tmp_path / "exceptions.remove.txt"
+    assert set(save_filtered([], [], first, manual_overrides={"keep": True})) == {first, keep_file, remove_file}
+    assert load_exceptions(tmp_path) == {"keep": True}
+
+    assert set(save_filtered([], [], second, manual_overrides={"remove": False})) == {second, keep_file, remove_file}
+    assert load_exceptions(tmp_path) == {"remove": False}
+    assert first.exists()
+    assert not (tmp_path / "second.txt.remove.txt").exists()
+    assert old_keep.read_bytes() == b"old exception\n"
+
+    save_filtered([], [], tmp_path / "cleared.txt", manual_overrides={})
+    assert load_exceptions(tmp_path) == {}
+    assert keep_file.read_bytes() == remove_file.read_bytes() == b""
+
+
+def test_failed_exception_update_restores_previous_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    output = tmp_path / "filtered.txt"
+    keep_file = tmp_path / "exceptions.keep.txt"
+    remove_file = tmp_path / "exceptions.remove.txt"
+    keep_file.write_bytes(b"old keep\n")
+    remove_file.write_bytes(b"old remove\n")
+    original_replace = Path.replace
+
+    def fail_remove(self, target):
+        if target == remove_file and self.name == remove_file.name:
+            raise PermissionError("blocked replace")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_remove)
+    with pytest.raises(PermissionError, match="blocked replace"):
+        save_filtered([], [], output, manual_overrides={"new keep": True, "new remove": False})
+
+    assert not output.exists()
+    assert load_exceptions(tmp_path) == {"old keep": True, "old remove": False}
 
 
 def test_saved_exceptions_apply_outside_review_and_can_rejoin_ranking(tmp_path: Path):
@@ -184,8 +200,8 @@ def test_review_window_refills_both_sides_when_exceptions_are_hidden():
 
 def test_save_filtered_dump_without_review_csv(tmp_path: Path):
     output = tmp_path / "filtered.txt"
-    keep = tmp_path / "filtered.txt.keep.txt"
-    remove = tmp_path / "filtered.txt.remove.txt"
+    keep = tmp_path / "exceptions.keep.txt"
+    remove = tmp_path / "exceptions.remove.txt"
     review = tmp_path / "filtered.txt.review.csv"
     review.write_bytes(b"existing CSV")
 

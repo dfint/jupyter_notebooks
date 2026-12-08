@@ -20,9 +20,9 @@ uv run --locked filter_stringdump_mo.py \
   --output /path/to/filtered.txt
 ```
 
-For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. The notebook loads `stringdump-filter-53.15.json.gz` from the notebook directory. Upload the dump and click **Filter dump**. The review table ranks borderline strings by model score. Move the slider to keep more or fewer of the top-ranked strings. The table shows up to eight non-exception rows on each side of the boundary. Select rows in the table and click **Always keep selected** or **Always remove selected**. Both lists of exceptions update immediately. The next run loads the last successfully saved pair of exception files from the working directory. Before the first save with this version, it uses the newest complete pair already there. Exceptions only appear in their own lists. Select rows in either list and click **Undo selected** to return them to the regular ranking when they are review candidates in the current dump. These choices apply to every occurrence of each reviewed string. Enter a filename for the filtered dump, then click **Save files**. The CLI uses the same default model and accepts `--model` to override it.
+For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. The notebook loads `stringdump-filter-53.15.json.gz` from the notebook directory. Upload the dump and click **Filter dump**. The review table ranks borderline strings by model score. Move the slider to keep more or fewer of the top-ranked strings. The table shows up to eight non-exception rows on each side of the boundary. Select rows in the table and click **Always keep selected** or **Always remove selected**. Both lists of exceptions update immediately. Each run loads `exceptions.keep.txt` and `exceptions.remove.txt` from the working directory. Exceptions only appear in their own lists. Select rows in either list and click **Undo selected** to return them to the regular ranking when they are review candidates in the current dump. These choices apply to every occurrence of each reviewed string. Enter a filename for the filtered dump, then click **Save files**. The CLI uses the same default model and accepts `--model` to override it.
 
-The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The CLI also saves `filtered.txt.review.csv` with up to 200 unique candidates closest to the threshold. The notebook saves explicit exceptions separately as `filtered.txt.keep.txt` and `filtered.txt.remove.txt`. These UTF-8 files contain one unique string per line with its original whitespace. Use fresh output paths on each run.
+The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The CLI also saves `filtered.txt.review.csv` with up to 200 unique candidates closest to the threshold. Each notebook save updates the same `exceptions.keep.txt` and `exceptions.remove.txt` files. These UTF-8 files contain one unique string per line with its original whitespace. Use a fresh dump filename on each run.
 
 ## Reproduce the 53.15 model
 
@@ -45,7 +45,7 @@ To train in the browser, run `uv run --locked marimo run train_stringdump_filter
 
 ## Fine-tune with manual exceptions
 
-Run the script on the same original candidate dump used to train the trigram model. It uses the reference strings stored in that model and loads the last saved pair of exception files from the current directory. Pass `--exceptions-dir` to read the pair from another directory.
+Run the script on the same original candidate dump used to train the trigram model. It uses the reference strings stored in that model and loads `exceptions.keep.txt` and `exceptions.remove.txt` from the current directory. Pass `--exceptions-dir` to read the pair from another directory.
 
 ```sh
 uv run --locked fine_tune_stringdump_filter.py \

@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
+from shutil import copy2
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -23,7 +24,6 @@ REVIEW_LIMIT = 200
 MODEL_VERSION = 1
 TRIGRAM_LOGISTIC_METHOD = "trigram_logistic"
 DEFAULT_MODEL_FILENAME = "stringdump-filter-53.15.json.gz"
-LATEST_EXCEPTIONS_FILENAME = ".stringdump-exceptions.json"
 
 
 def read_lines(path: Path) -> list[str]:
@@ -299,61 +299,70 @@ def finalize_filter(
     return kept, rows, report
 
 
-def _exception_paths(output_path: Path) -> tuple[Path, Path]:
-    return (
-        output_path.with_name(f"{output_path.name}.keep.txt"),
-        output_path.with_name(f"{output_path.name}.remove.txt"),
-    )
+def _exception_paths(directory: Path) -> tuple[Path, Path]:
+    return directory / "exceptions.keep.txt", directory / "exceptions.remove.txt"
 
 
 def load_exceptions(directory: Path) -> dict[str, bool]:
-    """Read the last saved exception pair, with a fallback for older exports."""
-    marker = directory / LATEST_EXCEPTIONS_FILENAME
-    try:
-        output_name = json.loads(marker.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        pairs = []
-        for keep_path in directory.glob("*.keep.txt"):
-            name = keep_path.name.removesuffix(".keep.txt")
-            if not name or name in (".", ".."):
-                continue
-            output = directory / name
-            _, remove_path = _exception_paths(output)
-            if keep_path.is_file() and remove_path.is_file():
-                modified = max(keep_path.stat().st_mtime_ns, remove_path.stat().st_mtime_ns)
-                pairs.append((modified, output.name))
-        if not pairs:
-            return {}
-        _, output_name = max(pairs)
+    """Read the working directory's permanent pair of exception files."""
+    if not directory.is_dir():
+        raise ValueError(f"Exception directory does not exist: {directory}")
 
-    if not isinstance(output_name, str) or output_name in ("", "..") or Path(output_name).name != output_name:
-        raise ValueError(f"Invalid output filename in {marker.name}.")
+    def read(path):
+        try:
+            return set(read_lines(path))
+        except FileNotFoundError:
+            return set()
 
-    keep_path, remove_path = _exception_paths(directory / output_name)
-    kept = set(read_lines(keep_path))
-    removed = set(read_lines(remove_path))
+    keep_path, remove_path = _exception_paths(directory)
+    kept = read(keep_path)
+    removed = read(remove_path)
     if conflict := kept & removed:
         raise ValueError(f"String {min(conflict)!r} appears in both {keep_path.name} and {remove_path.name}.")
     return dict.fromkeys(kept, True) | dict.fromkeys(removed, False)
 
 
+def _save_exceptions(directory: Path, manual_overrides: dict[str, bool]):
+    paths = _exception_paths(directory)
+    with TemporaryDirectory(dir=directory) as folder:
+        stage = Path(folder)
+        backups = {}
+        for path, decision in zip(paths, (True, False), strict=True):
+            lines = sorted(line for line, keep in manual_overrides.items() if keep is decision)
+            (stage / path.name).write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+            if path.exists() or path.is_symlink():
+                backup = stage / f"{path.name}.bak"
+                copy2(path, backup, follow_symlinks=False)
+                backups[path] = backup
+
+        replaced = []
+        try:
+            for path in paths:
+                (stage / path.name).replace(path)
+                replaced.append(path)
+        except OSError:
+            for path in reversed(replaced):
+                if path in backups:
+                    backups[path].replace(path)
+                else:
+                    path.unlink()
+            raise
+    return paths
+
+
 def save_filtered(
     kept, rows, output_path: Path, review_path: Path | None = None, *, manual_overrides: dict[str, bool] | None = None,
 ) -> tuple[Path, ...]:
-    dumps = {output_path: kept}
-    marker = None
-    if manual_overrides is not None:
-        keep_path, remove_path = _exception_paths(output_path)
-        dumps[keep_path] = sorted(line for line, keep in manual_overrides.items() if keep)
-        dumps[remove_path] = sorted(line for line, keep in manual_overrides.items() if not keep)
-        marker = output_path.parent / LATEST_EXCEPTIONS_FILENAME
-
-    if review_path in dumps or (marker is not None and marker in (*dumps, review_path)):
-        raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
-
-    paths = list(dumps)
+    paths = [output_path]
     if review_path is not None:
         paths.append(review_path)
+
+    protected = ()
+    if manual_overrides is not None:
+        protected = _exception_paths(output_path.parent)
+    distinct_paths = {path.absolute() for path in (*paths, *protected)}
+    if len(distinct_paths) != len(paths) + len(protected):
+        raise ValueError("Use different filenames for the dump, review CSV, and exception files.")
 
     created = []
     try:
@@ -363,17 +372,13 @@ def save_filtered(
                 files[path] = stack.enter_context(path.open("x", encoding="utf-8", newline=""))
                 created.append(path)
 
-            for path, lines in dumps.items():
-                files[path].writelines(f"{line}\n" for line in lines)
+            files[output_path].writelines(f"{line}\n" for line in kept)
             if review_path is not None:
                 writer = csv.writer(files[review_path])
                 writer.writerow(("text", "score", "decision"))
                 writer.writerows(rows)
-        if marker is not None:
-            with TemporaryDirectory(dir=marker.parent) as folder:
-                temporary_marker = Path(folder) / marker.name
-                temporary_marker.write_text(json.dumps(output_path.name) + "\n", encoding="utf-8")
-                temporary_marker.replace(marker)
+        if manual_overrides is not None:
+            return (*created, *_save_exceptions(output_path.parent, manual_overrides))
     except (OSError, ValueError):
         for path in created:
             path.unlink()

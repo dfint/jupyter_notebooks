@@ -249,7 +249,7 @@ def _(get_feedback, get_final, mo, save_form):
         _feedback = get_feedback()
         _panel = [
             mo.md("## Save filtered files"),
-            mo.md("Manual exceptions are saved beside the dump as `.keep.txt` and `.remove.txt` files."),
+            mo.md("Manual exceptions are saved to `exceptions.keep.txt` and `exceptions.remove.txt` in the working directory."),
             save_form,
         ]
         if _feedback is not None:
