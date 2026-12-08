@@ -21,6 +21,7 @@ SEED = 42
 MIN_RECALL = 0.99
 REVIEW_LIMIT = 200
 MODEL_VERSION = 1
+TRIGRAM_LOGISTIC_METHOD = "trigram_logistic"
 DEFAULT_MODEL_FILENAME = "stringdump-filter-53.15.json.gz"
 LATEST_EXCEPTIONS_FILENAME = ".stringdump-exceptions.json"
 
@@ -36,14 +37,23 @@ def trigrams(line: str) -> Iterator[str]:
         yield padded[index : index + 3].hex()
 
 
+def trigram_features(lines, weights):
+    """Return the trigram score and the strongest trigram's share of its total weight."""
+    features = []
+    for line in lines:
+        contributions = [weights.get(trigram, 0) for trigram in trigrams(line)]
+        total = sum(contributions)
+        if total:
+            score = math.sqrt(total / math.log1p(len(line.encode("utf-8"))))
+            concentration = max(contributions) / total
+            features.append((score, concentration))
+        else:
+            features.append((0.0, 0.0))
+    return np.asarray(features).reshape(-1, 2)
+
+
 def trigram_scores(lines, weights):
-    return np.array([
-        math.sqrt(
-            sum(weights.get(trigram, 0) for trigram in trigrams(line))
-            / math.log1p(len(line.encode("utf-8")))
-        ) if line else 0.0
-        for line in lines
-    ])
+    return trigram_features(lines, weights)[:, 0]
 
 
 def vectorizer(vocabulary=None):
@@ -56,6 +66,8 @@ def vectorizer(vocabulary=None):
 def score(lines, model):
     if model["method"] == "trigrams":
         return trigram_scores(lines, model["weights"])
+    if model["method"] == TRIGRAM_LOGISTIC_METHOD:
+        return trigram_features(lines, model["weights"]) @ model["coefficients"] + model["intercept"]
     if not lines:
         return np.empty(0)
     features = vectorizer(model["vocabulary"]).transform(lines)
@@ -77,6 +89,18 @@ def calibrate(labels, scores):
     return threshold, metrics(labels, scores, threshold)
 
 
+def split_labeled_lines(lines, labels):
+    train, remaining, train_labels, remaining_labels = train_test_split(
+        lines, labels, test_size=0.4, stratify=labels, random_state=SEED,
+    )
+    calibration, test, calibration_labels, test_labels = train_test_split(
+        remaining, remaining_labels, test_size=0.5, stratify=remaining_labels, random_state=SEED,
+    )
+    if any(len(set(part)) != 2 for part in (train_labels, calibration_labels, test_labels)):
+        raise ValueError("Both classes must be present in each split.")
+    return (train, train_labels), (calibration, calibration_labels), (test, test_labels)
+
+
 def prepare_training(candidates_path: Path, reference_path: Path):
     candidates = set(read_lines(candidates_path))
     reference = set(read_lines(reference_path))
@@ -88,15 +112,9 @@ def prepare_training(candidates_path: Path, reference_path: Path):
         "reference_only": len(reference - candidates),
     }
     try:
-        train_lines, remaining, train_labels, remaining_labels = train_test_split(
-            lines, labels, test_size=0.4, stratify=labels, random_state=SEED,
+        (train_lines, train_labels), (calibration_lines, calibration_labels), (test_lines, test_labels) = (
+            split_labeled_lines(lines, labels)
         )
-        calibration_lines, test_lines, calibration_labels, test_labels = train_test_split(
-            remaining, remaining_labels, test_size=0.5, stratify=remaining_labels,
-            random_state=SEED,
-        )
-        if any(len(set(part)) != 2 for part in (train_labels, calibration_labels, test_labels)):
-            raise ValueError("both classes must be present in each split")
     except ValueError as error:
         raise ValueError(f"Insufficient training data ({counts}): {error}") from error
 
@@ -156,8 +174,11 @@ def prepare_training(candidates_path: Path, reference_path: Path):
     }
 
     artifact = {"version": MODEL_VERSION, "reference": sorted(reference), **best}
-    compressed = gzip.compress(json.dumps(artifact, sort_keys=True).encode(), mtime=0)
-    return compressed, report
+    return encode_model(artifact), report
+
+
+def encode_model(model: dict) -> bytes:
+    return gzip.compress(json.dumps(model, sort_keys=True).encode(), mtime=0)
 
 
 def save_model(compressed: bytes, model_path: Path, *, replace: bool = False):
@@ -202,11 +223,16 @@ class PreparedFilter:
     extra_review: list[tuple[str, float, str]] = field(default_factory=list)
 
 
-def prepare_filter(model_path: Path, input_path: Path, *, saved_exceptions=()):
+def load_model(model_path: Path):
     with gzip.open(model_path, "rt", encoding="utf-8") as stream:
         model = json.load(stream)
     if model["version"] != MODEL_VERSION:
         raise ValueError(f"Unsupported model version: {model['version']}")
+    return model
+
+
+def prepare_filter(model_path: Path, input_path: Path, *, saved_exceptions=()):
+    model = load_model(model_path)
     reference = set(model["reference"])
     lines = read_lines(input_path)
     unknown = sorted(set(lines) - reference)

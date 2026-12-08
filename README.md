@@ -43,6 +43,20 @@ uv run --locked train_stringdump_filter_mo.py \
 
 To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and upload the candidate and reference dumps. Click **Train model** to see the report. In the second form, enter a model filename and click **Save model**. From the notebook directory, use the default filename and enable **Replace an existing model** to make the new model available to the filter. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
 
+## Fine-tune with manual exceptions
+
+Run the script on the same original candidate dump used to train the trigram model. It uses the reference strings stored in that model and loads the last saved pair of exception files from the current directory. Pass `--exceptions-dir` to read the pair from another directory.
+
+```sh
+uv run --locked fine_tune_stringdump_filter.py \
+  --candidates /tmp/candidates-53.15.txt \
+  --output /tmp/stringdump-filter-fine-tuned.json.gz
+```
+
+The correction uses the original trigram score and the strongest trigram's share of the total weight. Manual labels replace any original label for the same string and receive 20% of the fitting weight in each class they represent. The script removes those strings from calibration and testing, selects a threshold with at least 99% reference recall on calibration, and prints metrics for both models. A separate held-out result is meaningful when using the original candidate dump.
+
+Pass `--model /tmp/stringdump-filter-fine-tuned.json.gz` to the filtering CLI to try the result. The script saves to a new path and rejects existing output files.
+
 ## Results on Windows 53.15
 
 The Python extractor produced 46,800 lines, including 46,685 distinct candidates. Of those, 46,577 matched the reference and 108 were outside it. Every line in the reference at `stringdumps` commit `f0d30bc` was covered.
