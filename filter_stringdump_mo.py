@@ -18,18 +18,27 @@ def _():
 @app.cell
 def _(mo):
     get_prepared, set_prepared = mo.state(None)
+    get_final, set_final = mo.state(None)
     get_feedback, set_feedback = mo.state(None)
-    return get_feedback, get_prepared, set_feedback, set_prepared
+    return (
+        get_feedback,
+        get_final,
+        get_prepared,
+        set_feedback,
+        set_final,
+        set_prepared,
+    )
 
 
 @app.cell
-def _(get_prepared, mo, set_feedback):
+def _(get_final, mo, set_feedback):
     from stringdump_filter import output_file as _output_file, save_filtered as _save_filtered
 
     def _save(value):
-        if value is None or get_prepared() is None:
+        _final = get_final()
+        if value is None or _final is None:
             return
-        _kept, _rows, _ = get_prepared()
+        _kept, _rows, _ = _final
         try:
             _output = _output_file(value["dump"])
             _review = _output_file(value["review"])
@@ -58,7 +67,7 @@ def _(mo, process_form):
 
 
 @app.cell
-def _(Path, mo, process_form, set_feedback, set_prepared):
+def _(Path, mo, process_form, set_feedback, set_final, set_prepared):
     from stringdump_filter import (
         DEFAULT_MODEL_FILENAME as _model_name,
         prepare_filter as _prepare_filter,
@@ -67,6 +76,7 @@ def _(Path, mo, process_form, set_feedback, set_prepared):
 
     if process_form.value is not None:
         set_feedback(None)
+        set_final(None)
         set_prepared(None)
         try:
             _model = Path(__file__).resolve().with_name(_model_name)
@@ -75,13 +85,97 @@ def _(Path, mo, process_form, set_feedback, set_prepared):
             mo.output.replace(mo.callout(str(error), kind="danger"))
         else:
             set_prepared(_result)
-            mo.output.replace(mo.json(_result[-1]))
     return
 
 
 @app.cell
-def _(get_feedback, get_prepared, mo, save_form):
-    if get_prepared() is not None:
+def _(get_prepared, mo):
+    prepared = get_prepared()
+    ranked = []
+    boundary = force_keep = force_remove = None
+
+    if prepared is not None and prepared.review:
+        ranked = sorted(prepared.review, key=lambda row: (-row[1], row[0]))
+        _options = {f"{index}. {line!r}": line for index, (line, _, _) in enumerate(ranked, 1)}
+        boundary = mo.ui.slider(
+            0,
+            len(ranked),
+            step=1,
+            value=sum(decision == "keep" for _, _, decision in ranked),
+            label="Keep this many top-ranked rows",
+            show_value=True,
+            full_width=True,
+        )
+        force_keep = mo.ui.multiselect(_options, label="Always keep", full_width=True)
+        force_remove = mo.ui.multiselect(_options, label="Always remove", full_width=True)
+        mo.output.replace(mo.vstack([
+            mo.md("## Review borderline strings"),
+            boundary,
+            force_keep,
+            force_remove,
+        ]))
+    return boundary, force_keep, force_remove, prepared, ranked
+
+
+@app.cell
+def _(
+    boundary,
+    force_keep,
+    force_remove,
+    mo,
+    prepared,
+    ranked,
+    set_feedback,
+    set_final,
+):
+    from collections import Counter as _Counter
+
+    from stringdump_filter import finalize_filter as _finalize_filter
+
+    review_table = None
+    set_feedback(None)
+    if prepared is None:
+        set_final(None)
+    else:
+        _manual_keep = set(force_keep.value) if force_keep is not None else set()
+        _manual_remove = set(force_remove.value) if force_remove is not None else set()
+        if _manual_keep & _manual_remove:
+            set_final(None)
+            mo.output.replace(mo.callout("Remove each conflicting string from one of the two override lists.", kind="danger"))
+        else:
+            _cut = boundary.value if boundary is not None else 0
+            _overrides = {
+                line: line in _manual_keep or (index < _cut and line not in _manual_remove)
+                for index, (line, _, _) in enumerate(ranked)
+            }
+            _result = _finalize_filter(prepared, _overrides)
+            set_final(_result)
+            _, _final_rows, _report = _result
+            _output = [mo.md(f"**{_report['kept']:,}** lines to keep · **{_report['rejected']:,}** lines to remove")]
+            if ranked:
+                _occurrences = _Counter(prepared.lines)
+                _decisions = {line: decision for line, _, decision in _final_rows}
+                review_table = mo.ui.table([
+                    {
+                        "Rank": index,
+                        "String": repr(line),
+                        "Score": round(score, 6),
+                        "Occurrences": _occurrences[line],
+                        "Decision": "Keep" if _decisions[line] == "keep" else "Remove",
+                        "Manual": line in _manual_keep or line in _manual_remove,
+                    }
+                    for index, (line, score, _) in enumerate(ranked, 1)
+                ], selection=None, show_download=False, page_size=20)
+                _output.append(review_table)
+            else:
+                _output.append(mo.md("There are no borderline strings to review."))
+            mo.output.replace(mo.vstack(_output))
+    return
+
+
+@app.cell
+def _(get_feedback, get_final, mo, save_form):
+    if get_final() is not None:
         _feedback = get_feedback()
         _panel = [mo.md("## Save filtered files"), save_form]
         if _feedback is not None:

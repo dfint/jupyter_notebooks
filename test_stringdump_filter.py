@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from stringdump_filter import MODEL_VERSION, filter_dump, review_rows, train
+from stringdump_filter import MODEL_VERSION, PreparedFilter, filter_dump, finalize_filter, review_rows, train
 
 
 def test_review_balances_classes_and_fills_unused_slots():
@@ -62,3 +62,23 @@ def test_train_rejects_data_with_only_one_class(tmp_path: Path):
     with pytest.raises(ValueError, match="Insufficient training data"):
         train(reference, reference, model)
     assert not model.exists()
+
+
+def test_finalize_filter_applies_review_decisions_to_all_occurrences():
+    prepared = PreparedFilter(
+        lines=["known", "short", "keep by default", "short", "unchanged"],
+        rejected={"short", "unchanged"},
+        review=[("short", 0.2, "reject"), ("keep by default", 0.3, "keep")],
+    )
+
+    kept, rows, report = finalize_filter(
+        prepared, {"short": True, "keep by default": False, "known": False, "unchanged": True},
+    )
+
+    assert kept == ["known", "short", "short"]
+    assert rows == [("short", 0.2, "keep"), ("keep by default", 0.3, "reject")]
+    assert report == {"input": 5, "kept": 3, "rejected": 2, "review": 2}
+
+    default_kept, default_rows, _ = finalize_filter(prepared)
+    assert default_kept == ["known", "keep by default"]
+    assert default_rows == prepared.review

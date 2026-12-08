@@ -6,6 +6,7 @@ import json
 import math
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -191,6 +192,13 @@ def review_rows(scored, threshold):
     return sorted(rows, key=lambda row: (abs(row[1] - threshold), row[0]))
 
 
+@dataclass
+class PreparedFilter:
+    lines: list[str]
+    rejected: set[str]
+    review: list[tuple[str, float, str]]
+
+
 def prepare_filter(model_path: Path, input_path: Path):
     with gzip.open(model_path, "rt", encoding="utf-8") as stream:
         model = json.load(stream)
@@ -201,12 +209,30 @@ def prepare_filter(model_path: Path, input_path: Path):
     unknown = sorted(set(lines) - reference)
     scored = dict(zip(unknown, map(float, score(unknown, model)), strict=True))
     threshold = model["threshold"]
-    kept = [line for line in lines if line in reference or scored[line] >= threshold]
-    rows = review_rows(scored, threshold)
+    rejected = {line for line, value in scored.items() if value < threshold}
+    return PreparedFilter(lines, rejected, review_rows(scored, threshold))
+
+
+def finalize_filter(prepared: PreparedFilter, overrides: dict[str, bool] | None = None):
+    """Apply review decisions to every occurrence and build the output files' contents."""
+    overrides = overrides or {}
+    rejected = prepared.rejected.copy()
+    rows = []
+    for line, score, decision in prepared.review:
+        if line in overrides:
+            if overrides[line]:
+                decision = "keep"
+                rejected.discard(line)
+            else:
+                decision = "reject"
+                rejected.add(line)
+        rows.append((line, score, decision))
+
+    kept = [line for line in prepared.lines if line not in rejected]
     report = {
-        "input": len(lines),
+        "input": len(prepared.lines),
         "kept": len(kept),
-        "rejected": len(lines) - len(kept),
+        "rejected": len(prepared.lines) - len(kept),
         "review": len(rows),
     }
     return kept, rows, report
@@ -233,7 +259,7 @@ def save_filtered(kept, rows, output_path: Path, review_path: Path):
 
 
 def filter_dump(model_path: Path, input_path: Path, output_path: Path):
-    kept, rows, report = prepare_filter(model_path, input_path)
+    kept, rows, report = finalize_filter(prepare_filter(model_path, input_path))
     review_path = output_path.with_name(f"{output_path.name}.review.csv")
     save_filtered(kept, rows, output_path, review_path)
     return {**report, "review_path": str(review_path)}
