@@ -155,7 +155,7 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
                 "Occurrences": _occurrences[line],
             }
 
-        def _table(rows, *, pagination=None):
+        def _table(rows, *, pagination=None, style_cell=None):
             return mo.ui.table(
                 rows,
                 selection="multi",
@@ -163,15 +163,33 @@ def _(boundary, get_overrides, mo, prepared, ranked, set_overrides):
                 wrapped_columns=["String"],
                 show_download=False,
                 show_data_types=False,
+                style_cell=style_cell,
             )
 
         _window = [
-            {**_row(line), "Slider": "Keep" if rank <= _cut else "Remove"}
+            {"Slider": "Keep" if rank <= _cut else "Remove", **_row(line)}
             for rank, (line, _, _) in _review_window(ranked, _cut, _overrides)
         ]
 
+        _removed_rows = set()
+
+        def _style_review_cell(row_id, column, value):
+            # Read the decision in the first column so styling follows the table's sort order.
+            if column == "Slider":
+                if value == "Remove":
+                    _removed_rows.add(row_id)
+                else:
+                    _removed_rows.discard(row_id)
+            if row_id in _removed_rows:
+                return {"backgroundColor": "color-mix(in srgb, currentColor 10%, transparent)"}
+            return {}
+
         _empty = {column: [] for column in ("Rank", "String", "Score", "Occurrences")}
-        review_table = _table(_window or {**_empty, "Slider": []}, pagination=False)
+        review_table = _table(
+            _window or {"Slider": [], **_empty},
+            pagination=False,
+            style_cell=_style_review_cell,
+        )
         keep_selected = mo.ui.button(
             label="Always keep selected",
             disabled=not _window,
