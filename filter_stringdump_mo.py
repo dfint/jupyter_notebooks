@@ -25,12 +25,15 @@ def _(mo):
 
         Input dump: {input}
 
-        Save filtered dump to: {output}
+        Output folder: {output_folder}
+
+        Output filename: {output_name}
         """
     ).batch(
-        model=mo.ui.text(value="stringdump-filter-53.15.json.gz", full_width=True),
-        input=mo.ui.text(full_width=True),
-        output=mo.ui.text(full_width=True),
+        model=mo.ui.file_browser(multiple=False),
+        input=mo.ui.file_browser(multiple=False),
+        output_folder=mo.ui.file_browser(selection_mode="directory", multiple=False),
+        output_name=mo.ui.text(value="filtered.txt", full_width=True),
     ).form(submit_button_label="Filter and write files")
     form
     return (form,)
@@ -43,13 +46,15 @@ def _(form):
 
 
 @app.cell
-def _(Path, filter_dump, mo, request):
+def _(filter_dump, mo, request):
+    from stringdump_filter import output_path as _output_path, selected_path as _selected_path
+
     if request is not None:
         try:
             report = filter_dump(
-                Path(request["model"]),
-                Path(request["input"]),
-                Path(request["output"]),
+                _selected_path(request["model"], "model"),
+                _selected_path(request["input"], "input dump"),
+                _output_path(request["output_folder"], request["output_name"]),
             )
             mo.output.replace(mo.json(report))
         except (OSError, ValueError) as error:

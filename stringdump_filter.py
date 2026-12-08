@@ -224,3 +224,19 @@ def run_cli(operation, description, path_arguments):
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+def selected_path(files, label: str) -> Path:
+    """Read a single selection from a marimo file browser."""
+    if len(files) != 1:
+        raise ValueError(f"Select one {label}.")
+    return files[0].path
+
+
+def output_path(folders, filename: str) -> Path:
+    """Resolve a new filename in the directory selected for output."""
+    directory = selected_path(folders, "output folder")
+    name = Path(filename)
+    if not name.name or name.name == ".." or name.name != filename:
+        raise ValueError("Enter a filename for the selected output folder.")
+    return directory / name

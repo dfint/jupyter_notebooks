@@ -21,7 +21,7 @@ uv run --locked filter_stringdump_mo.py \
   --output /path/to/filtered.txt
 ```
 
-For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. Enter local paths to the input and output and submit the form. Relative paths are resolved from the current working directory.
+For the browser UI, run `uv run --locked marimo run filter_stringdump_mo.py`. Choose the model, input dump, and output folder in the file browsers. Enter a new output filename and submit the form.
 
 The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The companion `filtered.txt.review.csv` contains up to 200 unique candidates closest to the threshold, drawn from both sides when available. Review the CSV and edit the filtered text file as needed. Use fresh output paths for both files on each run.
 
@@ -42,7 +42,7 @@ uv run --locked train_stringdump_filter_mo.py \
   --model /tmp/stringdump-filter-53.15.json.gz
 ```
 
-To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and provide the same paths. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
+To train in the browser, run `uv run --locked marimo run train_stringdump_filter_mo.py` and choose the candidate dump, reference dump, and output folder in the file browsers. Enter a new model filename and submit the form. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
 
 ## Results on Windows 53.15
 

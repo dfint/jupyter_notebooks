@@ -25,12 +25,15 @@ def _(mo):
 
         Reference: {reference}
 
-        Save model to: {model}
+        Output folder: {output_folder}
+
+        Model filename: {output_name}
         """
     ).batch(
-        candidates=mo.ui.text(full_width=True),
-        reference=mo.ui.text(full_width=True),
-        model=mo.ui.text(value="stringdump-filter-53.15.json.gz", full_width=True),
+        candidates=mo.ui.file_browser(multiple=False),
+        reference=mo.ui.file_browser(multiple=False),
+        output_folder=mo.ui.file_browser(selection_mode="directory", multiple=False),
+        output_name=mo.ui.text(value="stringdump-filter-53.15.json.gz", full_width=True),
     ).form(submit_button_label="Train and save model")
     form
     return (form,)
@@ -43,13 +46,15 @@ def _(form):
 
 
 @app.cell
-def _(Path, mo, request, train):
+def _(mo, request, train):
+    from stringdump_filter import output_path as _output_path, selected_path as _selected_path
+
     if request is not None:
         try:
             report = train(
-                Path(request["candidates"]),
-                Path(request["reference"]),
-                Path(request["model"]),
+                _selected_path(request["candidates"], "candidate dump"),
+                _selected_path(request["reference"], "reference dump"),
+                _output_path(request["output_folder"], request["output_name"]),
             )
             mo.output.replace(mo.json(report))
         except (OSError, ValueError) as error:
