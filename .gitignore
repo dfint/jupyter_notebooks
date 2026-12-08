@@ -2,3 +2,9 @@
 *.txt
 *.po
 .stringdump-exceptions.json
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+__marimo__/
+*.review.csv
