@@ -17,31 +17,63 @@ def _():
 
 @app.cell
 def _(mo):
-    form = mo.md(
-        """
-        # Train the string dump filter
-
-        Candidates: {candidates}
-
-        Reference: {reference}
-
-        Output folder: {output_folder}
-
-        Model filename: {output_name}
-        """
-    ).batch(
-        candidates=mo.ui.file_browser(multiple=False),
-        reference=mo.ui.file_browser(multiple=False),
-        output_folder=mo.ui.file_browser(selection_mode="directory", multiple=False),
-        output_name=mo.ui.text(value="stringdump-filter-53.15.json.gz", full_width=True),
-    ).form(submit_button_label="Train and save model")
-    form
-    return (form,)
+    mo.md("""
+    # Train the string dump filter
+    """)
+    return
 
 
 @app.cell
-def _(form):
-    request = form.value
+def _(mo):
+    candidates_picker = mo.ui.file_browser(multiple=False, label="Candidate dump")
+    candidates_picker
+    return (candidates_picker,)
+
+
+@app.cell
+def _(mo):
+    reference_picker = mo.ui.file_browser(multiple=False, label="Reference dump")
+    reference_picker
+    return (reference_picker,)
+
+
+@app.cell
+def _(mo):
+    output_folder_picker = mo.ui.file_browser(selection_mode="directory", multiple=False, label="Output folder")
+    output_folder_picker
+    return (output_folder_picker,)
+
+
+@app.cell
+def _(mo):
+    output_name = mo.ui.text(value="stringdump-filter-53.15.json.gz", label="Output filename")
+    output_name
+    return (output_name,)
+
+
+@app.cell
+def _(mo):
+    submit = mo.ui.run_button(label="Train and save model", kind="success")
+    submit
+    return (submit,)
+
+
+@app.cell
+def _(
+    candidates_picker,
+    output_folder_picker,
+    output_name,
+    reference_picker,
+    submit,
+):
+    request = None
+    if submit.value:
+        request = {
+            "candidates": candidates_picker.value,
+            "reference": reference_picker.value,
+            "output_folder": output_folder_picker.value,
+            "output_name": output_name.value,
+        }
     return (request,)
 
 
