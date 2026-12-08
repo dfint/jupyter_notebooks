@@ -1,0 +1,51 @@
+# Dwarf Fortress string dump filter
+
+Train and run the filter with two marimo notebooks. Each also has a CLI. The repository includes the selected model trained on Windows 53.15, so filtering can start immediately.
+
+## Filter a dump
+
+From this repository:
+
+```sh
+uv run --script filter_stringdump_mo.py \
+  --model stringdump-filter-53.15.json.gz \
+  --input /path/to/candidates.txt \
+  --output /path/to/filtered.txt
+```
+
+For the browser UI, run `uv run --python 3.14 --with marimo==0.23.3 --with scikit-learn==1.8.0 marimo run filter_stringdump_mo.py`. Enter local paths to the input and output and submit the form. Relative paths are resolved from the current working directory.
+
+The filter keeps exact reference matches and scores the remaining distinct strings. Output retains spaces and duplicates. The companion `filtered.txt.review.csv` contains up to 200 unique candidates closest to the threshold, drawn from both sides when available. Review the CSV and edit the filtered text file as needed. Use fresh output paths for both files on each run.
+
+## Reproduce the 53.15 model
+
+Use the original Windows x86-64 53.15 executable. The extractor checkout used here was `dfint64_patch` at `6ebb37b`. Run this from that repository after installing its dependencies:
+
+```sh
+poetry run extract 'file_name=/path/to/Dwarf Fortress.exe' out_file=/tmp/candidates-53.15.txt
+```
+
+Then from the notebooks repository:
+
+```sh
+uv run --script train_stringdump_filter_mo.py \
+  --candidates /tmp/candidates-53.15.txt \
+  --reference /path/to/stringdumps/stringdump_steam_53_15.txt \
+  --model /tmp/stringdump-filter-53.15.json.gz
+```
+
+To train in the browser, run `uv run --python 3.14 --with marimo==0.23.3 --with scikit-learn==1.8.0 marimo run train_stringdump_filter_mo.py` and provide the same paths. The saved gzip-compressed JSON contains the learned parameters, threshold, and exact reference strings. Filtering loads it without retraining.
+
+## Results on Windows 53.15
+
+The Python extractor produced 46,800 lines, including 46,685 distinct candidates. Of those, 46,577 matched the reference and 108 were outside it. Every line in the reference at `stringdumps` commit `f0d30bc` was covered.
+
+| Method | Reference recall on calibration | Rejected outside reference on calibration |
+| --- | ---: | ---: |
+| Trigram frequencies | 99.00% | 95.24% |
+| Logistic regression | 99.00% | 95.24% |
+| Linear SVM | 99.00% | 95.24% |
+
+The calibration results tied, so the simpler trigram method was selected. On the held-out split, the model alone retained 98.64% of the reference strings and rejected all 22 candidates outside the reference. The saved reference rule keeps the known strings during filtering.
+
+On the complete 53.15 candidate file, filtering retained 46,652 lines and removed 148. The review CSV covered all 108 distinct candidates outside the reference, with 106 rejected and two retained. The rejected examples include Lua library labels and format strings such as `Lua 5.4` and `%Y-%m-%d-%H-%M-%S`, so the measured rejection rate is relative to the reference. Short known strings such as `BOW` and `elk` also scored below the threshold in the held-out split. Check the review list when processing a new version.
